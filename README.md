@@ -33,6 +33,9 @@ curl -fsSL http://DASHBOARD/g | sudo bash   # VM with sudo
 ```
 To remove it again: `curl -fsSL http://DASHBOARD/g | bash -s -- --remove`
 
+### Updating the guest scripts
+When a release brings a newer guest script, the affected machines show **↻ Update script**. Open it and press **Update scripts**: each machine downloads `guest.sh` from **this GitHub repository** at the exact release tag of your dashboard and replaces its own update script. The SSH key and settings are untouched, and the dashboard can never push code to the machines itself.
+
 ## Security
 
 | What | How |
@@ -41,7 +44,7 @@ To remove it again: `curl -fsSL http://DASHBOARD/g | bash -s -- --remove`
 | Proxmox certificate | Pinned to the fingerprint approved during setup. If it changes, the token is never sent. |
 | Viewing status | Open on your LAN |
 | Editing and updates | Login required (PBKDF2, HttpOnly cookie, SameSite=Strict, CSRF header, max 5 attempts per minute) |
-| Access to guests | Only guests you set up. In each guest the key is locked to **one** script (`command=`), only from the dashboard's IP (`from=`), with no terminal or forwarding (`restrict`). The script only knows `hello`, `run` and `reboot`. |
+| Access to guests | Only guests you set up. In each guest the key is locked to **one** script (`command=`), only from the dashboard's IP (`from=`), with no terminal or forwarding (`restrict`). The script only knows `hello`, `run`, `reboot` and `selfupdate <tag>` (which fetches from this repository only). |
 | Updates | `apt-get upgrade --with-new-pkgs`: never removes packages, keeps your config files, respects `apt-mark hold`. Never reboots on its own – only when you press Reboot and confirm. |
 
 **Worst case:** if the dashboard is compromised, an attacker can read status from Proxmox and run `apt upgrade` or a reboot on the guests you set up. The host itself is out of reach.

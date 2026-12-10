@@ -4,10 +4,12 @@
 #   Set up:   curl -fsSL http://DASHBOARD/g | bash            (as root, e.g. in a container)
 #             curl -fsSL http://DASHBOARD/g | sudo bash       (in a VM with sudo)
 #   Remove:   curl -fsSL http://DASHBOARD/g | bash -s -- --remove
+#   (--refresh only rewrites the update script; used by the script's own selfupdate)
 #
 # What happens:
 #   * the script /usr/local/sbin/homelab-dashboard-update is installed. It can ONLY answer "hello",
-#     run apt update + upgrade (never removes packages, respects apt-mark hold) and reboot the machine.
+#     run apt update + upgrade (never removes packages, respects apt-mark hold), reboot the machine,
+#     and update itself from YOUR GitHub repo (never from the dashboard).
 #   * the dashboard's key is added to /root/.ssh/authorized_keys, locked to that script
 #     and only from the dashboard's IP. No terminal, no file transfer, no forwarding.
 #   * if no SSH server is present, openssh-server is installed.
@@ -15,6 +17,9 @@ set -euo pipefail
 
 PUBKEY='__PUBKEY__'
 FROM='__FROM__'
+REPO='__REPO__'
+CONF=/etc/homelab-dashboard-update.conf
+MODE="${1:-}"
 SCRIPT=/usr/local/sbin/homelab-dashboard-update
 AK=/root/.ssh/authorized_keys
 
@@ -24,13 +29,15 @@ step(){ echo -e " ${C}›${N} $*"; }
 die(){ echo -e " ${R}✗ $*${N}" >&2; exit 1; }
 
 [[ $EUID -eq 0 ]] || die "Must be run as root. Use: curl -fsSL http://$FROM/g | sudo bash"
-[[ "$PUBKEY" == ssh-ed25519* ]] || die "The script must be downloaded from the dashboard (http://DASHBOARD/g)"
+if [[ "$MODE" != "--refresh" ]]; then
+  [[ "$PUBKEY" == ssh-ed25519* ]] || die "The script must be downloaded from the dashboard (http://DASHBOARD/g)"
+fi
 
 echo -e "\n ${B}MorphyDK Homelab${N} · $(hostname)\n"
 
-if [[ "${1:-}" == "--remove" ]]; then
+if [[ "$MODE" == "--remove" ]]; then
   [[ -f "$AK" ]] && { grep -v "homelab-dashboard-update" "$AK" > "$AK.tmp" || true; cat "$AK.tmp" > "$AK"; rm -f "$AK.tmp"; }
-  rm -f "$SCRIPT"
+  rm -f "$SCRIPT" "$CONF"
   ok "The dashboard's access has been removed from this machine"
   exit 0
 fi
@@ -40,10 +47,10 @@ command -v apt-get >/dev/null || die "Only Debian/Ubuntu (apt) is supported"
 step "Update script"
 cat > "$SCRIPT" <<'EOS'
 #!/bin/sh
-# Called ONLY by the dashboard's locked SSH key. Knows three commands: hello, run and reboot.
+# Called ONLY by the dashboard's locked SSH key. Knows four commands: hello, run, reboot and selfupdate.
 case "${SSH_ORIGINAL_COMMAND:-}" in
   hello)
-    echo "homelab-dashboard-update 2 $(hostname)" ;;
+    echo "homelab-dashboard-update 3 $(hostname)" ;;
   run)
     exec 9>/run/homelab-dashboard-update.lock
     flock -n 9 || { echo "@@BUSY"; exit 75; }
@@ -58,12 +65,31 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     echo "@@REBOOTING"
     nohup setsid sh -c 'sleep 2; systemctl reboot || reboot' >/dev/null 2>&1 </dev/null &
     exit 0 ;;
+  "selfupdate "*)
+    # Fetches the new script from YOUR GitHub repo at an exact release tag - never from the dashboard.
+    tag="${SSH_ORIGINAL_COMMAND#selfupdate }"
+    echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Invalid version" >&2; exit 2; }
+    REPO=""; [ -f /etc/homelab-dashboard-update.conf ] && . /etc/homelab-dashboard-update.conf
+    echo "$REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || { echo "No GitHub repository configured" >&2; exit 3; }
+    url="https://raw.githubusercontent.com/$REPO/$tag/guest.sh"
+    tmp="$(mktemp)"
+    if command -v curl >/dev/null 2>&1; then curl -fsSL "$url" -o "$tmp"; else wget -qO "$tmp" "$url"; fi || { rm -f "$tmp"; echo "Download failed: $url" >&2; exit 4; }
+    head -n 1 "$tmp" | grep -q bash && grep -q "homelab-dashboard-update" "$tmp" || { rm -f "$tmp"; echo "Unexpected file" >&2; exit 5; }
+    bash "$tmp" --refresh; rc=$?; rm -f "$tmp"; exit $rc ;;
   *)
     echo "Rejected" >&2; exit 2 ;;
 esac
 EOS
 chmod 755 "$SCRIPT"
 ok "$SCRIPT"
+if [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+  echo "REPO=$REPO" > "$CONF"; chmod 644 "$CONF"
+  ok "future script updates come from github.com/$REPO"
+fi
+if [[ "$MODE" == "--refresh" ]]; then
+  echo "@@SCRIPT_UPDATED"
+  exit 0
+fi
 
 step "SSH server"
 if ! command -v sshd >/dev/null 2>&1 && [[ ! -x /usr/sbin/sshd ]]; then

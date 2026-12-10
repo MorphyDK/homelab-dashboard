@@ -442,7 +442,8 @@ def proxmox():
         if data and time.time() - _px["ips_at"] > 90 and not _px["ips_busy"]:
             _px["ips_busy"] = True
             threading.Thread(target=_refresh_ips, args=(cfg, data["node"]["name"], data["guests"]), daemon=True).start()
-    out = {"configured": True, "error": err, "pveWeb": cfg["pve_url"].rstrip("/")}
+    out = {"configured": True, "error": err, "pveWeb": cfg["pve_url"].rstrip("/"), "guestScriptV": GUEST_SCRIPT_V,
+           "repo": cfg.get("github_repo") or ""}
     if data:
         out.update(clone_json(data))
         enrolled = cfg.get("guests") or {}
@@ -451,6 +452,7 @@ def proxmox():
             e = enrolled.get(str(g["id"]))
             g["enrolled"] = e.get("ip") if e else None
             g["scriptV"] = int(e.get("v", 1)) if e else None
+            g["unreachable"] = bool((e or {}).get("unreachable"))
             ra = (e or {}).get("reboot_at")
             # the guest has rebooted when its uptime is shorter than the time since the flag was set
             g["rebootNeeded"] = bool(ra) and not (g["status"] == "running" and 0 < (g.get("uptime") or 0) < time.time() - ra)
@@ -466,6 +468,7 @@ def clone_json(obj):
 # ---------------------------------------------------------------- guests (updates over SSH)
 
 KNOWN_DIR = os.path.join(STATE, "known_hosts.d")
+GUEST_SCRIPT_V = 3  # newest version of the update script in guest.sh
 
 
 def guest_cmd(guest_id, ip, command, first=False):
@@ -564,7 +567,85 @@ def guest_script(local_ip):
         script = fh.read()
     with open(KEY + ".pub", encoding="utf-8") as fh:
         pub = fh.read().strip()
-    return script.replace("__PUBKEY__", pub).replace("__FROM__", local_ip).replace("__VERSION__", version())
+    repo = load_config().get("github_repo") or ""
+    if not re.fullmatch(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+", repo):
+        repo = ""
+    return (script.replace("__PUBKEY__", pub).replace("__FROM__", local_ip)
+            .replace("__REPO__", repo).replace("__VERSION__", version()))
+
+
+def _hello(gid, e):
+    try:
+        p = subprocess.run(guest_cmd(gid, e["ip"], "hello"), capture_output=True, text=True, timeout=15)
+        m = re.search(r"homelab-dashboard-update (\d+)", p.stdout)
+        return gid, int(m.group(1)) if m else None
+    except (subprocess.TimeoutExpired, OSError):
+        return gid, None
+
+
+_recheck_lock = threading.Lock()
+
+
+def recheck_versions():
+    """Asks every set-up guest which script version it has (read-only 'hello')."""
+    if not _recheck_lock.acquire(blocking=False):
+        return
+    try:
+        guests = dict(load_config().get("guests") or {})
+        if not guests:
+            return
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            found = dict(pool.map(lambda kv: _hello(*kv), guests.items()))
+        with _file_lock:
+            cfg = load_config()
+            for gid, v in found.items():
+                e = (cfg.get("guests") or {}).get(gid)
+                if e is not None and v:
+                    e["v"] = v
+                    e.pop("unreachable", None)
+                elif e is not None:
+                    e["unreachable"] = int(time.time())
+            write_json(CONFIG, cfg, 0o600)
+        with _px_lock:
+            _px["at"] = 0
+    finally:
+        _recheck_lock.release()
+
+
+def _recheck_loop():
+    time.sleep(20)
+    while True:
+        try:
+            recheck_versions()
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(600)
+
+
+def update_scripts():
+    """Asks guests with script v3+ to update themselves from the GitHub release matching this dashboard."""
+    tag = "v" + version()
+    guests = load_config().get("guests") or {}
+    todo = {gid: e for gid, e in guests.items() if int(e.get("v", 1)) < GUEST_SCRIPT_V}
+
+    def one(item):
+        gid, e = item
+        res = {"id": int(gid), "name": e.get("name", gid)}
+        if int(e.get("v", 1)) < 3:
+            return {**res, "manual": True}
+        try:
+            p = subprocess.run(guest_cmd(gid, e["ip"], f"selfupdate {tag}"), capture_output=True, text=True, timeout=90)
+        except subprocess.TimeoutExpired:
+            return {**res, "error": "timed out"}
+        if "@@SCRIPT_UPDATED" in p.stdout:
+            return {**res, "ok": True}
+        msg = (p.stderr or p.stdout).strip().splitlines()
+        return {**res, "error": msg[-1] if msg else f"failed (code {p.returncode})"}
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(one, todo.items()))
+    recheck_versions()
+    return results
 
 
 # ---------------------------------------------------------------- update job
@@ -718,6 +799,7 @@ def _run_update(plan):
             ok_ids = [g["id"] for g in _job["guests"].values() if g.get("state") == "ok"]
             reboot_ids = [g["id"] for g in _job["guests"].values() if g.get("state") == "ok" and g.get("reboot")]
         mark_reboot(reboot_ids, ok_ids)
+        threading.Thread(target=recheck_versions, daemon=True).start()
         with _px_lock:
             _px["at"] = 0
     except Exception as exc:  # noqa: BLE001
@@ -940,6 +1022,11 @@ class Handler(SimpleHTTPRequestHandler):
                                            "needsResetup": True}, 409)
                     raise
                 return self._json({"ok": True})
+            if path == "/api/guests/recheck":
+                recheck_versions()
+                return self._json({"ok": True})
+            if path == "/api/guests/update-scripts":
+                return self._json({"ok": True, "results": update_scripts()})
             if path == "/api/guests/remove":
                 gid = str(body.get("id", ""))
                 if not re.fullmatch(r"\d{1,9}", gid):
@@ -1053,6 +1140,7 @@ def main():
 
     port = args.port or int(load_config().get("port") or os.environ.get("PORT", 8080))
     server = ThreadingHTTPServer((args.bind, port), Handler)
+    threading.Thread(target=_recheck_loop, daemon=True).start()
     server.daemon_threads = True
     print(f"MorphyDK Homelab v{version()} running on http://{args.bind}:{port}", flush=True)
     try:
