@@ -1,71 +1,533 @@
-# MorphyDK Homelab Dashboard
+<div align="center">
 
-A sleek, self-hosted dashboard for Proxmox homelabs. Python standard library only: no Docker, no pip, no database.
-**Nothing is ever installed on the Proxmox host.**
+<img src="docs/banner.png" alt="MorphyDK’s Homelab Dashboard" width="100%">
 
-- **Live status** for your services (TCP checks, response time, history)
-- **Proxmox auto-discovery** through the API: containers and VMs with CPU, RAM, IP and uptime
-- **Console button** that opens the built-in Proxmox web terminal
-- **See waiting updates**: every machine shows how many updates (and security fixes) are waiting, checked every 6 hours
-- **One-click updates**: `apt update && apt upgrade` on the guests you choose, with live progress per machine
-- **Reboot when needed**: machines that need a reboot after an update get a Reboot button
-- **In-browser editing**: add, edit, delete and drag cards. Everything is validated and backed up.
-- **Self-updating** from GitHub releases, with automatic rollback
+<br>
 
-## Installation
+# MorphyDK’s Homelab Dashboard
 
-1. Create a Debian 12/13 LXC in Proxmox (unprivileged, 1 core, 512 MB RAM, 2 GB disk).
-2. Copy the files into the container and run **inside the container**:
-   ```bash
-   bash setup.sh
-   ```
-   Option 1 installs the dashboard. Option 2 connects it to Proxmox.
+**Your whole Proxmox homelab on one gorgeous page — and every machine updated with one click.**
 
-### API token (read-only)
-In the Proxmox web interface:
-1. **Datacenter → Permissions → API Tokens → Add**: User `root@pam`, Token ID `dashboard`, ✓ Privilege Separation. Copy the secret.
-2. **Datacenter → Permissions → Add → API Token Permission**: Path `/`, Token `root@pam!dashboard`, Role `PVEAuditor`, ✓ Propagate.
+<br>
 
-### Updating guests
-Press **Set up updates** on a machine in the dashboard and run the command it shows on that machine. It works as root and with sudo:
-```bash
-curl -fsSL http://DASHBOARD/g | sh
-wget -qO- http://DASHBOARD/g | sh     # if curl is missing
+[![Release](https://img.shields.io/github/v/release/MorphyDK/homelab-dashboard?style=for-the-badge&color=8b5cf6&label=release)](https://github.com/MorphyDK/homelab-dashboard/releases)
+[![Proxmox VE](https://img.shields.io/badge/Proxmox%20VE-8%20%7C%209-E57000?style=for-the-badge&logo=proxmox&logoColor=white)](https://www.proxmox.com/)
+[![Python](https://img.shields.io/badge/Python-3%20stdlib%20only-3776AB?style=for-the-badge&logo=python&logoColor=white)](#-under-the-hood)
+[![Dependencies](https://img.shields.io/badge/dependencies-zero-22c55e?style=for-the-badge)](#-under-the-hood)
+[![License](https://img.shields.io/badge/license-MIT-0ea5e9?style=for-the-badge)](LICENSE)
+
+<br>
+
+[**Features**](#-features) ·
+[**How updates work**](#-how-one-click-updates-work) ·
+[**Install**](#-installation--step-by-step) ·
+[**Security**](#-security-model) ·
+[**FAQ**](#-faq) ·
+[**Troubleshooting**](#-troubleshooting)
+
+</div>
+
+<br>
+
+<div align="center">
+<img src="docs/update-demo.gif" alt="One-click updates across four machines" width="92%">
+<br>
+<sub><b>One click → every selected machine runs <code>apt update && apt upgrade</code>, with live progress, package lists and a reboot hint at the end.</b></sub>
+</div>
+
+<br>
+
+## ✨ Features
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 📡 Live status
+TCP checks of every service with response time and history. Online counter, “checked 10 s ago”, and the page updates itself.
+
+### 🖥️ Proxmox auto-discovery
+All containers and VMs appear by themselves through the Proxmox API: CPU, RAM, IP, uptime, running/stopped. Machines you delete disappear by themselves too.
+
+### ⌨️ Console button
+Opens the built-in Proxmox web terminal (noVNC / xterm.js) for that exact guest.
+
+</td>
+<td width="50%" valign="top">
+
+### ⬆️ One-click updates
+See how many updates — and **security** updates — are waiting on each machine. Press **Update**, choose machines, watch the progress live.
+
+### 🔁 Reboot when needed
+If a kernel or libc update needs it, the machine gets a **Reboot** button. Nothing ever reboots on its own.
+
+### ✏️ Edit in the browser
+Add, edit, delete and drag cards. Every save is validated and backed up.
+
+### 🚀 Self-updating
+The dashboard updates itself from GitHub releases at night, with automatic rollback if anything fails.
+
+</td>
+</tr>
+</table>
+
+> [!IMPORTANT]
+> **Nothing is ever installed on your Proxmox host.** The dashboard lives in its own small LXC container and only *reads* from Proxmox with a read-only API token.
+
+<br>
+
+## 📸 Screenshots
+
+<div align="center">
+
+<img src="docs/overview.png" alt="Overview" width="100%">
+<sub><b>The overview</b> — the Proxmox node, every guest, waiting updates and security fixes at a glance</sub>
+
+<br><br>
+
+<img src="docs/services.png" alt="Services" width="100%">
+<sub><b>Your services</b> — grouped, searchable, with live up/down status</sub>
+
+<br><br>
+
+| Update plan | Running | Done |
+|:---:|:---:|:---:|
+| <img src="docs/update-plan.png" alt="Update plan"> | <img src="docs/update-running.png" alt="Update running"> | <img src="docs/update-done.png" alt="Update done"> |
+| Choose which machines | Live progress per machine | Summary + reboot hint |
+
+| Edit mode | Edit a card |
+|:---:|:---:|
+| <img src="docs/edit-mode.png" alt="Edit mode"> | <img src="docs/edit-dialog.png" alt="Edit dialog"> |
+
+</div>
+
+<br>
+
+## 🧠 How one-click updates work
+
+This is the part worth understanding properly, so here is all of it.
+
+### The big picture
+
+```mermaid
+flowchart LR
+    B["🧑‍💻 Your browser"] -- "HTTP, login required<br>to change anything" --> D
+
+    subgraph LXC["📦 Dashboard container (LXC)"]
+        D["server.py<br>Python stdlib only"]
+    end
+
+    D -- "HTTPS · read-only token<br>PVEAuditor · pinned certificate" --> P["🟧 Proxmox VE host<br><b>nothing installed</b>"]
+    D -- "SSH with a locked key<br>can only run ONE script" --> G1["🐧 Guest: pi-hole"]
+    D -- "SSH with a locked key" --> G2["🐧 Guest: nextcloud"]
+    D -- "SSH with a locked key" --> G3["🐧 Guest: immich"]
+
+    G1 & G2 & G3 -.->|"selfupdate: fetch guest.sh<br>at an exact release tag"| GH["🐙 GitHub<br>this repository"]
 ```
-To remove it again: `curl -fsSL http://DASHBOARD/g | sh -s -- --remove`
 
-Machines you delete in Proxmox are forgotten automatically after 15 minutes.
+There are **two separate connections**, and they have nothing to do with each other:
 
-### Updating the guest scripts
-When a release brings a newer guest script, the affected machines show **↻ Update script**. Open it and press **Update scripts**: each machine downloads `guest.sh` from **this GitHub repository** at the exact release tag of your dashboard and replaces its own update script. The SSH key and settings are untouched, and the dashboard can never push code to the machines itself.
+| Connection | Used for | What it can do |
+|---|---|---|
+| **Dashboard → Proxmox API** | Showing the node and the list of guests (CPU, RAM, IP, status) | **Only read.** The token has the `PVEAuditor` role. It cannot start, stop, change or delete anything. |
+| **Dashboard → each guest over SSH** | Counting waiting updates, running updates, rebooting | **Only run one script**, and only on guests *you* set up. |
 
-## Security
+The Proxmox host is never used to reach the guests. The dashboard talks to each guest directly over your network.
 
-| What | How |
+### What “Set up updates” does on a guest
+
+When you press **Set up updates** on a machine, the dashboard shows you **one command** to run on that machine (as root or with sudo):
+
+```bash
+curl -fsSL http://DASHBOARD-IP/g | sh
+# or, if curl is missing:
+wget -qO- http://DASHBOARD-IP/g | sh
+```
+
+That command downloads [`guest.sh`](guest.sh) from *your* dashboard, already filled in with your dashboard’s public key and IP. It then does **exactly three things**:
+
+1. **Installs one small script** at `/usr/local/sbin/homelab-dashboard-update`.
+2. **Adds one line** to `/root/.ssh/authorized_keys`:
+   ```text
+   command="/usr/local/sbin/homelab-dashboard-update",from="192.168.1.50",restrict ssh-ed25519 AAAA… homelab-dashboard
+   ```
+3. **Makes sure an SSH server is running.** If none exists, it installs `openssh-server`.
+
+That’s all. No agent, no service, no daemon, nothing that runs in the background.
+
+### Why that one key line is so safe
+
+Each part of that `authorized_keys` line locks the key down:
+
+| Option | Effect |
 |---|---|
-| Proxmox host | Nothing is installed. The dashboard uses an API token with the **PVEAuditor** role (read-only). |
-| Proxmox certificate | Pinned to the fingerprint approved during setup. If it changes, the token is never sent. |
-| Viewing status | Open on your LAN |
-| Editing and updates | Login required (PBKDF2, HttpOnly cookie, SameSite=Strict, CSRF header, max 5 attempts per minute) |
-| Access to guests | Only guests you set up. In each guest the key is locked to **one** script (`command=`), only from the dashboard's IP (`from=`), with no terminal or forwarding (`restrict`). The script only knows `hello`, `check` (read-only), `run`, `reboot` and `selfupdate <tag>` (which fetches from this repository only). |
-| Updates | `apt-get upgrade --with-new-pkgs`: never removes packages, keeps your config files, respects `apt-mark hold`. Never reboots on its own – only when you press Reboot and confirm. |
+| `command="…/homelab-dashboard-update"` | Whatever the dashboard asks for, SSH **always** runs this script and nothing else. The dashboard **cannot** get a shell. |
+| `from="<dashboard IP>"` | The key only works when it comes from the dashboard’s IP. A stolen key is useless from anywhere else. |
+| `restrict` | No terminal, no port forwarding, no agent forwarding, no X11, no file transfer (scp/sftp). |
 
-**Worst case:** if the dashboard is compromised, an attacker can read status from Proxmox and run `apt upgrade` or a reboot on the guests you set up. The host itself is out of reach.
+### Everything the script can do (the complete list)
 
-## Files
+The script reads the word the dashboard sent and accepts **only these five**. Anything else is answered with `Rejected`.
+
+| Command | What it does | Changes anything? |
+|---|---|---|
+| `hello` | Replies with the script version and hostname. Used for *Test and save*. | ❌ No |
+| `check` | Runs `apt-get update`, then **simulates** an upgrade (`apt-get -s upgrade`) and **counts** waiting packages and security updates. Also reports if a reboot is pending. | ❌ Installs nothing |
+| `run` | `apt-get update` + `apt-get upgrade --with-new-pkgs` (non-interactive). | ✅ Installs updates |
+| `reboot` | Reboots the machine. Only sent when **you** press *Reboot* and confirm. | ✅ Reboots |
+| `selfupdate vX.Y.Z` | Downloads `guest.sh` from **this GitHub repository at that exact release tag**, checks it, and replaces the script. | ✅ Replaces the script |
+
+How `run` is made safe:
+
+- `upgrade`, **never** `dist-upgrade` / `full-upgrade` → it **never removes** packages.
+- `--with-new-pkgs` → new dependencies (e.g. a new kernel) can be added, but nothing is taken away.
+- `--force-confold` → **your config files are kept**. A package never overwrites a file you changed.
+- `apt-mark hold` is respected → packages you have pinned stay where they are.
+- A lock (`flock`) prevents two runs at once, and apt waits politely for other apt processes instead of failing.
+- It **never reboots on its own**. If `/var/run/reboot-required` exists you get a hint and a button.
+
+How `selfupdate` is made safe:
+
+- The tag must look exactly like `v1.2.3`. Nothing else is accepted.
+- The repository comes from `/etc/homelab-dashboard-update.conf` **on the guest**, written during setup. The dashboard cannot change it.
+- The script is fetched from `raw.githubusercontent.com/<repo>/<tag>/guest.sh`, **never** from the dashboard. A compromised dashboard can’t push its own code to your machines.
+- The download must be a bash script that contains `homelab-dashboard-update`, or it is thrown away.
+- Only the script is replaced. The SSH key and its locks are not touched.
+
+### The update flow, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant You
+    participant Dash as Dashboard
+    participant Guest as Each selected guest
+
+    Note over Dash,Guest: Every 6 hours (and after each run)
+    Dash->>Guest: ssh … check
+    Guest-->>Dash: @@PENDING 5 2  (5 updates, 2 security)
+    Dash-->>You: chips on the cards + counter on the Update button
+
+    You->>Dash: Update → choose machines → Start
+    loop one machine at a time
+        Dash->>Guest: ssh … run
+        Guest-->>Dash: live apt output (downloading, unpacking, setting up…)
+        Dash-->>You: progress bar + current package
+    end
+    Dash-->>You: ✓ summary (machines, packages, time) + reboot hint
+    You->>Dash: Reboot (optional, you confirm)
+    Dash->>Guest: ssh … reboot
+```
+
+### Removing it from a guest
+
+```bash
+curl -fsSL http://DASHBOARD-IP/g | sh -s -- --remove
+```
+
+This deletes the script, the config file and the dashboard’s line in `authorized_keys`. Nothing else was ever changed.
+
+<br>
+
+## 📋 Requirements
+
+| | |
+|---|---|
+| **Proxmox VE** | 8 or 9 (tested on 9.x) |
+| **Dashboard** | One small LXC container: Debian 12 or 13, 1 core, 512 MB RAM, 2 GB disk |
+| **Guests to update** | Debian or Ubuntu (anything with `apt`), containers or VMs, reachable by the dashboard on TCP 22 |
+| **Guests that are VMs** | Install `qemu-guest-agent` if you want the IP shown automatically (optional) |
+| **Browser** | Any modern browser on your LAN |
+| **Internet** | Only for apt on the guests and GitHub for updates. No cloud account, no tracking. |
+
+<br>
+
+## 🛠️ Installation — step by step
+
+### Step 1 · Create the container
+
+In the Proxmox web UI press **Create CT** (top right):
+
+| Tab | Setting |
+|---|---|
+| General | Hostname `dashboard`, ✓ **Unprivileged container**, set a root password |
+| Template | `debian-12-standard` or `debian-13-standard` (download it first under *local → CT Templates → Templates*) |
+| Disks | 2 GB |
+| CPU | 1 core |
+| Memory | 512 MB, swap 512 MB |
+| Network | **Static IP** is recommended, e.g. `192.168.1.50/24` with your gateway. The guests lock their key to this IP. |
+| DNS | Use host settings |
+
+Finish, then select the container → **Options → Start at boot: Yes** → **Start**.
+
+> [!TIP]
+> Give the dashboard a fixed IP (static, or a DHCP reservation in your router). If the IP changes later, the guests will refuse it and you have to run *Set up updates* again.
+
+### Step 2 · Install the dashboard
+
+Open the container’s **Console** in Proxmox, log in as `root`, and run:
+
+```bash
+apt update && apt install -y curl
+curl -fsSL https://github.com/MorphyDK/homelab-dashboard/archive/refs/heads/main.tar.gz | tar xz
+bash homelab-dashboard-main/setup.sh
+```
+
+You get a menu:
+
+```text
+  MorphyDK Homelab Dashboard  setup v2.0.6 · dashboard
+  ─────────────────────────────────────────────
+  1) Install or update the dashboard
+  2) Connect to Proxmox (API token)
+  3) Change password
+  4) Status
+  q) Quit
+```
+
+Choose **1**. It asks for:
+
+- **Port** — press Enter for `80`.
+- **GitHub repository** — press Enter for `MorphyDK/homelab-dashboard` (where updates come from). Type `-` to turn updates off.
+- **A password** — at least 8 characters. You need it to edit and to run updates. Viewing is open on your LAN.
+
+Then it asks *“Connect to Proxmox now?”* — answer `y` and keep reading.
+
+> [!NOTE]
+> `setup.sh` refuses to run on the Proxmox host. That is on purpose.
+> Later, start the menu again with `bash /opt/homelab-dashboard/setup.sh`.
+
+### Step 3 · Create the read-only Proxmox API token
+
+Do this in the Proxmox web UI. It takes one minute, and nothing is installed on the host.
+
+**3a · Create the token**
+
+1. **Datacenter → Permissions → API Tokens → Add**
+2. **User:** `root@pam` · **Token ID:** `dashboard` · ✓ **Privilege Separation** (leave it checked)
+3. Press **Add** and **copy the Secret**. It is shown **only once**.
+
+**3b · Give it read-only rights**
+
+1. **Datacenter → Permissions → Add → API Token Permission**
+2. **Path:** `/` · **API Token:** `root@pam!dashboard` · **Role:** `PVEAuditor` · ✓ **Propagate**
+3. Press **Add**.
+
+`PVEAuditor` is Proxmox’s built-in read-only role. With *Privilege Separation* on, the token has **only** that role, not root’s rights.
+
+**3c · Paste it into setup**
+
+Back in the container console, the setup asks:
+
+```text
+? Proxmox address [https://192.168.1.100:8006]:
+? Token ID [root@pam!dashboard]:
+? Secret (hidden, paste with right-click):
+```
+
+The dashboard connects, shows the **certificate fingerprint** and **pins** it. If the certificate ever changes (or someone sits in the middle), the token is **never sent**. You can compare the fingerprint under *your node → System → Certificates*.
+
+> [!TIP]
+> **VMs show “IP unknown”?** Containers report their IP by themselves, but VMs need the guest agent:
+> install `qemu-guest-agent` in the VM, and turn on *VM → Options → QEMU Guest Agent*, then reboot the VM.
+> If it still doesn’t show on Proxmox VE 9, add one more API token permission on `/` with a role that includes `VM.GuestAgent.Audit`.
+> You can always type the IP yourself in *Set up updates*.
+
+### Step 4 · Open the dashboard
+
+Go to `http://<dashboard-ip>` and press **Ctrl+F5** the first time.
+Your Proxmox node and all guests show up automatically. Press **Log in** (top right) to edit and update.
+
+### Step 5 · Set up updates on your machines
+
+For each machine you want to update from the dashboard:
+
+1. Press **Set up updates** on its card.
+2. Copy the command shown and run it **on that machine** (Proxmox console, SSH, whatever you like):
+   ```bash
+   curl -fsSL http://<dashboard-ip>/g | sh
+   ```
+   It works as root and with `sudo` (for example on Ubuntu or Proxmox Backup Server, where you log in as a normal user).
+3. Back in the dashboard, check the IP and press **Test and save**.
+
+The card now shows **Update**, and within a few seconds a chip like **↑ 5 updates** or **✓ up to date**.
+
+> [!TIP]
+> **Fastest way for many LXC containers:** from the **Proxmox host shell** you can run it in every running container in one go, without installing anything on the host:
+> ```bash
+> for id in $(pct list | awk 'NR>1 && $2=="running"{print $1}'); do
+>   echo "== CT $id"; pct exec $id -- sh -c 'command -v curl >/dev/null || (apt-get update -qq && apt-get install -y -qq curl); curl -fsSL http://<dashboard-ip>/g | sh'
+> done
+> ```
+> Then press **Set up updates → Test and save** for each one in the dashboard.
+
+### Step 6 · Firewall (only if you use VLANs)
+
+If a guest is on a different VLAN or subnet than the dashboard, your router/firewall must allow:
+
+| From | To | Port | Why |
+|---|---|---|---|
+| Guest | Dashboard IP | TCP **80** | To download the setup command (`/g`), only once |
+| Dashboard IP | Guest | TCP **22** | SSH for check / update / reboot |
+| Dashboard IP | Proxmox host | TCP **8006** | Proxmox API |
+
+On UniFi for example: *Settings → Security → Firewall* with two rules between the two zones.
+
+### Step 7 · Add your services
+
+Press **Edit** (top right). Now you can:
+
+- **+ Add** a card: name, address (e.g. `192.168.1.30:32400`), link, icon, group.
+- **Drag** cards around, or between groups.
+- Rename groups, change the page title and subtitle under **page settings**.
+- Turn **“Update the dashboard automatically at night (from GitHub)”** on or off.
+
+Press **Done**. Every save is validated, and the last versions are kept in `/var/lib/homelab-dashboard/backups/`.
+
+<br>
+
+## 🔄 Keeping it up to date
+
+### The dashboard itself
+
+When a new release is published here, the dashboard shows **“New version available”**. Press it to update right away, or let it update itself **every night around 04:20** (if automatic updates are on).
+
+What happens:
+
+1. The release is downloaded from this repository. The release tag must match the `VERSION` file.
+2. The current version is backed up.
+3. The new files are installed and the service restarted.
+4. A health check runs. **If it fails, the old version is put back automatically.**
+
+Your data (`/var/lib/homelab-dashboard`: services, password, token, SSH key, backups) is never touched by updates.
+
+### The guest scripts
+
+Sometimes a release brings a better guest script. Machines with an older script then show **↻ Update script**.
+Press it (or *Update scripts* to do all of them): each machine runs `selfupdate vX.Y.Z` and fetches the new `guest.sh` **from this GitHub repository** — see [How `selfupdate` is made safe](#everything-the-script-can-do-the-complete-list). No logging in to each machine.
+
+<br>
+
+## 🔐 Security model
+
+| Area | How it is protected |
+|---|---|
+| **Proxmox host** | Nothing installed. Read-only API token (`PVEAuditor`, privilege separation). |
+| **Proxmox certificate** | Fingerprint pinned at setup. On mismatch the token is never sent. |
+| **Viewing** | Open on your LAN (read-only: status and numbers). |
+| **Editing, updates, reboots** | Login required. Password hashed with PBKDF2. HttpOnly session cookie with `SameSite=Strict`, a required CSRF header on every change, and max 5 login attempts per minute. |
+| **Reaching guests** | Only guests **you** set up. The key is locked to one script (`command=`), one source IP (`from=`) and no extras (`restrict`). |
+| **What runs on guests** | 5 fixed commands. No shell, no arbitrary commands, no file transfer. |
+| **Code on guests** | Script updates come only from GitHub at an exact release tag, never from the dashboard. |
+| **Package safety** | `upgrade` only: never removes packages, keeps your config files, respects holds, never reboots by itself. |
+| **The dashboard service** | Runs as its own system user `dashboard` without a login shell. |
+
+> [!CAUTION]
+> **Worst case, honestly:** if someone took over the dashboard container, they could *read* status from Proxmox, and *run apt upgrade or reboot* on the guests you set up. They could **not** get a shell on a guest, install their own code, change Proxmox, or touch the host.
+>
+> Don’t expose the dashboard to the internet. Use it on your LAN or through your VPN (WireGuard etc.).
+
+<br>
+
+## ❓ FAQ
+
+<details>
+<summary><b>Why not just run it on the Proxmox host?</b></summary>
+<br>
+Because the host should stay clean. Everything here runs in a 512 MB container that you can delete in two seconds, and the host only sees a read-only API token.
+</details>
+
+<details>
+<summary><b>Does it need Docker, Node, pip or a database?</b></summary>
+<br>
+No. Python 3 standard library, one HTML file, systemd. Setup installs only <code>python3</code>, <code>openssh-client</code> and <code>ca-certificates</code> if they are missing.
+</details>
+
+<details>
+<summary><b>Can it update the Proxmox host itself?</b></summary>
+<br>
+No, on purpose. That would mean giving the dashboard root on your hypervisor. Update the host from the Proxmox UI (<i>Node → Updates</i>).
+</details>
+
+<details>
+<summary><b>Does it work with Alpine, Arch, Windows…?</b></summary>
+<br>
+Status and Proxmox data: yes, for every container and VM. One-click updates: only Debian/Ubuntu-based guests (anything with <code>apt</code>), for example Debian, Ubuntu Server and Desktop, Proxmox Backup Server and Pi-hole. Home Assistant OS, Alpine, Arch and Windows show up with status, but can’t be updated from the dashboard.
+</details>
+
+<details>
+<summary><b>How often does it check for updates?</b></summary>
+<br>
+Every 6 hours, after every update run, and when you press <i>Check for updates now</i> in the update window. A check only refreshes package lists and simulates; it installs nothing.
+</details>
+
+<details>
+<summary><b>What happens if a machine is off during an update?</b></summary>
+<br>
+Stopped machines are skipped, and a machine that can’t be reached fails with “could not connect (SSH)”. Either way, the others continue, and the summary tells you what happened.
+</details>
+
+<details>
+<summary><b>The Console button asks me to log in / shows 401</b></summary>
+<br>
+The console is Proxmox’s own. Log in to the Proxmox web UI in the same browser once, then the button works.
+</details>
+
+<br>
+
+## 🩺 Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| **Test and save fails** | Is the guest reachable on TCP 22 from the dashboard? Different VLAN → see [Firewall](#step-6--firewall-only-if-you-use-vlans). Did you run the command on the *right* machine? |
+| **“SSH does not allow root login”** | Set `PermitRootLogin prohibit-password` in `/etc/ssh/sshd_config`, then `systemctl restart ssh`. Key-only root login; passwords still blocked. |
+| **Command not found / no curl** | Use `wget -qO- http://<dashboard-ip>/g \| sh`, or `apt install curl`. |
+| **“Must be run as root”** | Use the command exactly as shown: `… \| sh` handles `sudo` by itself. |
+| **Guest shows `unreachable`** | Machine off, IP changed, or firewall. Press ⚙ on the card to fix the IP. |
+| **VM shows “IP unknown”** | Install `qemu-guest-agent` (see [Step 3](#step-3--create-the-read-only-proxmox-api-token)) or type the IP in *Set up updates*. |
+| **Proxmox section is empty / error** | Run `bash /opt/homelab-dashboard/setup.sh` → **4 Status**, then **2** to reconnect. Check the token’s permission on `/` with *Propagate*. |
+| **Certificate changed** | You renewed the Proxmox certificate? Run setup → **2** again to pin the new fingerprint. |
+| **Page looks old after an update** | Press **Ctrl+F5**. |
+
+Logs: `journalctl -u homelab-dashboard -f` inside the dashboard container.
+
+<br>
+
+## 🔬 Under the hood
 
 | File | Purpose |
 |---|---|
-| `index.html` | The page |
-| `server.py` | Web server, API, Proxmox client |
-| `guest.sh` | Prepares a guest for updates (served by the dashboard at `/g`) |
-| `setup.sh` | Menu: install, Proxmox connection, password, status |
-| `self_update.py` | Updates from GitHub (systemd) |
-| `services.json` | Example service list for the first install |
+| [`index.html`](index.html) | The whole UI. One file, no build step. |
+| [`server.py`](server.py) | Web server, API, Proxmox client, SSH runner. Python stdlib only. |
+| [`guest.sh`](guest.sh) | Prepares a guest for updates. Served by the dashboard at `/g`. |
+| [`setup.sh`](setup.sh) | The menu: install, Proxmox connection, password, status. |
+| [`self_update.py`](self_update.py) | Updates the dashboard from GitHub releases, with rollback. |
+| [`services.json`](services.json) | Example service list for the first install. |
+| `VERSION` | Current version. Must match the release tag. |
 
-Program files live in `/opt/homelab-dashboard`. Your data (services, password, token, key, backups) lives in `/var/lib/homelab-dashboard` and is never touched by updates.
+| Path in the container | Contents |
+|---|---|
+| `/opt/homelab-dashboard` | Program files (replaced by updates) |
+| `/var/lib/homelab-dashboard` | Your data: `config.json`, `services.json`, password hash, token, SSH key, `backups/` (never touched by updates) |
 
-## Publishing a new version
-1. Bump `VERSION` (e.g. `2.1.0`) and upload the files.
-2. Create a **release** tagged `v2.1.0`. The tag must match `VERSION`.
-3. The dashboard shows "New version available" and updates itself at night if auto-update is on.
+<details>
+<summary><b>Publishing a new version (for maintainers and forks)</b></summary>
+<br>
+
+1. Bump `VERSION` (e.g. `2.1.0`) and commit/upload the files.
+2. Create a **release** with the tag `v2.1.0`. The tag must match `VERSION` exactly.
+3. Every dashboard shows “New version available”, and updates itself at night if automatic updates are on.
+
+**Running your own fork?** Enter your own `user/repo` as the GitHub repository in setup. The dashboard updates from your releases, and new guests fetch their script updates from your repository.
+</details>
+
+<br>
+
+## 📜 License
+
+[MIT](LICENSE) © MorphyDK
+
+<div align="center">
+<br>
+<sub>Built for homelabbers who like nice things and clean hosts. ⭐ Star the repo if it made your homelab a little better.</sub>
+</div>
