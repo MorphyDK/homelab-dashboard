@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# MorphyDK Homelab Dashboard __VERSION__ - prepares this machine for updates from the dashboard.
+#
+#   Set up:   curl -fsSL http://DASHBOARD/g | bash            (as root, e.g. in a container)
+#             curl -fsSL http://DASHBOARD/g | sudo bash       (in a VM with sudo)
+#   Remove:   curl -fsSL http://DASHBOARD/g | bash -s -- --remove
+#
+# What happens:
+#   * the script /usr/local/sbin/homelab-dashboard-update is installed. It can ONLY answer "hello"
+#     and run apt update + upgrade (never removes packages, respects apt-mark hold).
+#   * the dashboard's key is added to /root/.ssh/authorized_keys, locked to that script
+#     and only from the dashboard's IP. No terminal, no file transfer, no forwarding.
+#   * if no SSH server is present, openssh-server is installed.
+set -euo pipefail
+
+PUBKEY='__PUBKEY__'
+FROM='__FROM__'
+SCRIPT=/usr/local/sbin/homelab-dashboard-update
+AK=/root/.ssh/authorized_keys
+
+G='\033[1;32m'; C='\033[1;36m'; Y='\033[1;33m'; R='\033[1;31m'; B='\033[1m'; N='\033[0m'
+ok(){  echo -e " ${G}✓${N} $*"; }
+step(){ echo -e " ${C}›${N} $*"; }
+die(){ echo -e " ${R}✗ $*${N}" >&2; exit 1; }
+
+[[ $EUID -eq 0 ]] || die "Must be run as root. Use: curl -fsSL http://$FROM/g | sudo bash"
+[[ "$PUBKEY" == ssh-ed25519* ]] || die "The script must be downloaded from the dashboard (http://DASHBOARD/g)"
+
+echo -e "\n ${B}MorphyDK Homelab${N} · $(hostname)\n"
+
+if [[ "${1:-}" == "--remove" ]]; then
+  [[ -f "$AK" ]] && { grep -v "homelab-dashboard-update" "$AK" > "$AK.tmp" || true; cat "$AK.tmp" > "$AK"; rm -f "$AK.tmp"; }
+  rm -f "$SCRIPT"
+  ok "The dashboard's access has been removed from this machine"
+  exit 0
+fi
+
+command -v apt-get >/dev/null || die "Only Debian/Ubuntu (apt) is supported"
+
+step "Update script"
+cat > "$SCRIPT" <<'EOS'
+#!/bin/sh
+# Called ONLY by the dashboard's locked SSH key. Knows two commands: hello and run.
+case "${SSH_ORIGINAL_COMMAND:-}" in
+  hello)
+    echo "homelab-dashboard-update 1 $(hostname)" ;;
+  run)
+    exec 9>/run/homelab-dashboard-update.lock
+    flock -n 9 || { echo "@@BUSY"; exit 75; }
+    export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+    apt-get update -q -o DPkg::Lock::Timeout=180 && \
+    apt-get -y -q -o DPkg::Lock::Timeout=180 \
+      -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade --with-new-pkgs
+    rc=$?
+    [ -f /var/run/reboot-required ] && echo "@@REBOOT"
+    exit $rc ;;
+  *)
+    echo "Rejected" >&2; exit 2 ;;
+esac
+EOS
+chmod 755 "$SCRIPT"
+ok "$SCRIPT"
+
+step "SSH server"
+if ! command -v sshd >/dev/null 2>&1 && [[ ! -x /usr/sbin/sshd ]]; then
+  echo "   installing openssh-server…"
+  DEBIAN_FRONTEND=noninteractive apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-server >/dev/null
+fi
+systemctl enable --now ssh >/dev/null 2>&1 || systemctl enable --now sshd >/dev/null 2>&1 || true
+prl="$(/usr/sbin/sshd -T 2>/dev/null | awk '/^permitrootlogin/{print $2}')"
+if [[ "$prl" == "no" ]]; then
+  echo -e " ${Y}!${N} SSH does not allow root login. The dashboard needs key-based login as root."
+  echo -e "   Set ${C}PermitRootLogin prohibit-password${N} in /etc/ssh/sshd_config and run: systemctl restart ssh"
+  die "Aborted - nothing was changed in authorized_keys"
+fi
+ok "running (root login with key only: ${prl:-default})"
+
+step "Dashboard key"
+install -d -m 700 /root/.ssh
+touch "$AK"; chmod 600 "$AK"
+grep -v "homelab-dashboard-update" "$AK" > "$AK.tmp" || true
+echo "command=\"$SCRIPT\",from=\"$FROM\",restrict $PUBKEY" >> "$AK.tmp"
+cat "$AK.tmp" > "$AK"; rm -f "$AK.tmp"
+ok "locked to the update script and only from $FROM"
+
+ip4="$(hostname -I 2>/dev/null | awk '{print $1}')"
+echo -e "\n ${G}${B}Ready!${N} Go back to the dashboard and press ${B}Test and save${N}. This machine's IP: ${C}${ip4:-unknown}${N}\n"

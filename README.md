@@ -1,0 +1,64 @@
+# MorphyDK Homelab Dashboard
+
+A sleek, self-hosted dashboard for Proxmox homelabs. Python standard library only: no Docker, no pip, no database.
+**Nothing is ever installed on the Proxmox host.**
+
+- **Live status** for your services (TCP checks, response time, history)
+- **Proxmox auto-discovery** through the API: containers and VMs with CPU, RAM, IP and uptime
+- **Console button** that opens the built-in Proxmox web terminal
+- **One-click updates**: `apt update && apt upgrade` on the guests you choose, with live progress per machine
+- **In-browser editing**: add, edit, delete and drag cards. Everything is validated and backed up.
+- **Self-updating** from GitHub releases, with automatic rollback
+
+## Installation
+
+1. Create a Debian 12/13 LXC in Proxmox (unprivileged, 1 core, 512 MB RAM, 2 GB disk).
+2. Copy the files into the container and run **inside the container**:
+   ```bash
+   bash setup.sh
+   ```
+   Option 1 installs the dashboard. Option 2 connects it to Proxmox.
+
+### API token (read-only)
+In the Proxmox web interface:
+1. **Datacenter → Permissions → API Tokens → Add**: User `root@pam`, Token ID `dashboard`, ✓ Privilege Separation. Copy the secret.
+2. **Datacenter → Permissions → Add → API Token Permission**: Path `/`, Token `root@pam!dashboard`, Role `PVEAuditor`, ✓ Propagate.
+
+### Updating guests
+Press **Set up updates** on a machine in the dashboard and run the command it shows on that machine:
+```bash
+curl -fsSL http://DASHBOARD/g | bash        # container (root)
+curl -fsSL http://DASHBOARD/g | sudo bash   # VM with sudo
+```
+To remove it again: `curl -fsSL http://DASHBOARD/g | bash -s -- --remove`
+
+## Security
+
+| What | How |
+|---|---|
+| Proxmox host | Nothing is installed. The dashboard uses an API token with the **PVEAuditor** role (read-only). |
+| Proxmox certificate | Pinned to the fingerprint approved during setup. If it changes, the token is never sent. |
+| Viewing status | Open on your LAN |
+| Editing and updates | Login required (PBKDF2, HttpOnly cookie, SameSite=Strict, CSRF header, max 5 attempts per minute) |
+| Access to guests | Only guests you set up. In each guest the key is locked to **one** script (`command=`), only from the dashboard's IP (`from=`), with no terminal or forwarding (`restrict`). The script only knows `hello` and `run`. |
+| Updates | `apt-get upgrade --with-new-pkgs`: never removes packages, keeps your config files, respects `apt-mark hold`. No automatic reboots. |
+
+**Worst case:** if the dashboard is compromised, an attacker can read status from Proxmox and start `apt upgrade` on the guests you set up. The host itself is out of reach.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `index.html` | The page |
+| `server.py` | Web server, API, Proxmox client |
+| `guest.sh` | Prepares a guest for updates (served by the dashboard at `/g`) |
+| `setup.sh` | Menu: install, Proxmox connection, password, status |
+| `self_update.py` | Updates from GitHub (systemd) |
+| `services.json` | Example service list for the first install |
+
+Program files live in `/opt/homelab-dashboard`. Your data (services, password, token, key, backups) lives in `/var/lib/homelab-dashboard` and is never touched by updates.
+
+## Publishing a new version
+1. Bump `VERSION` (e.g. `2.1.0`) and upload the files.
+2. Create a **release** tagged `v2.1.0`. The tag must match `VERSION`.
+3. The dashboard shows "New version available" and updates itself at night if auto-update is on.
