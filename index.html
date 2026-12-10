@@ -220,6 +220,7 @@
   .drawer header{display:flex;align-items:center;gap:12px;margin:0;padding:20px 22px;border-bottom:1px solid var(--line)}
   .drawer header h3{margin:0;font-size:18px;flex:1}
   .drawer .body{flex:1;overflow:auto;padding:20px 22px;display:flex;flex-direction:column;gap:16px}
+  .drawer .body > *{flex-shrink:0}
   .plan{display:flex;flex-direction:column;gap:6px}
   .prow{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:11px;background:var(--panel);border:1px solid var(--line);font-size:14px}
   .prow .pid{font-family:var(--mono);font-size:12px;color:var(--dim);width:70px}
@@ -293,6 +294,9 @@
   .pkgs{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
   .pkgs span{font-family:var(--mono);font-size:11px;padding:3px 7px;border-radius:6px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:#c3cbe0}
   .rb{display:inline-block;margin-left:6px;font-size:11px;padding:2px 7px;border-radius:6px;background:rgba(251,191,36,.12);color:var(--slow);font-weight:600}
+  .btn.warn{color:#fcd34d;border-color:rgba(251,191,36,.4)}
+  .btn.warn:hover{background:rgba(251,191,36,.1)}
+  .gx .btn{margin-top:10px}
   .techlog summary{cursor:pointer;color:var(--muted);font-size:13px;padding:4px 2px;list-style:none}
   .techlog summary::-webkit-details-marker{display:none}
   .techlog summary::before{content:"▸ "} .techlog[open] summary::before{content:"▾ "}
@@ -448,6 +452,7 @@
     <div style="display:flex;gap:8px"><input id="enCmd" readonly style="font-family:var(--mono);font-size:13px"><button type="button" class="btn sm" id="enCopy" style="height:42px">Copy</button></div>
     <div class="hint" id="enCmdHint"></div></div>
   <div class="field"><label for="enIp">3 · The machine's IP address</label><input id="enIp" placeholder="192.168.1.xxx"></div>
+  <div class="note" id="enNote" style="display:none;margin-bottom:14px"></div>
   <div class="formerr" id="enErr"></div>
   <div class="btns"><button type="button" class="btn sm danger left" id="enRemove">Stop updates</button><button type="button" class="btn sm" data-close>Close</button><button class="btn sm primary" id="enSave">Test and save</button></div>
 </form></dialog>
@@ -752,13 +757,14 @@ function renderPx(){
     const updBtn = !S.me.auth || isWin(g) ? ""
       : g.enrolled ? (run ? `<button class="btn sm" data-upd title="apt update + upgrade">Update</button>` : "")
       : `<button class="btn sm" data-enroll title="Prepare the machine for updates">Set up updates</button>`;
+    const rbBtn = S.me.auth && g.rebootNeeded && run ? `<button class="btn sm warn" data-reboot title="A reboot is recommended after the last update">⟳ Reboot</button>` : "";
     const oldIco = c.icoKey === g.name ? c.el.querySelector(".top > .ico") : null;
     c.icoKey = g.name;
     c.el.classList.toggle("stopped", !run);
     c.el.dataset.text = `${g.name} ${g.type === "lxc" ? "ct" : "vm"} ${g.id} ${ip} ${g.tags || ""}`.toLowerCase();
     c.el.innerHTML = `
       <div class="top">${iconHTML(guessIcon(g), g.name)}
-        <div class="meta"><div class="name">${esc(g.name)}</div><div class="desc">${g.type === "lxc" ? "CT" : "VM"} ${g.id}${g.onboot ? " · autostart" : ""}</div>
+        <div class="meta"><div class="name">${esc(g.name)}${g.rebootNeeded ? `<span class="rb">⟳ reboot</span>` : ""}</div><div class="desc">${g.type === "lxc" ? "CT" : "VM"} ${g.id}${g.onboot ? " · autostart" : ""}</div>
           <div class="addr">${esc(ip || (run ? "IP unknown" : "—"))}</div></div>
         <span class="badge ${run ? "run" : "stop"}">${run ? "RUNNING" : "STOPPED"}</span></div>
       ${run ? `<div class="meters">${meter("CPU", cpuP, cpuP.toFixed(1) + "%")}${meter("RAM", memP, `${fmtBytes(g.mem)} / ${fmtBytes(g.maxmem)}`.replace(/ GB \/ /, " / ").replace(/ MB \/ (?=.*MB)/, " / "))}</div>` : ""}
@@ -766,13 +772,14 @@ function renderPx(){
         <button class="btn sm" data-console title="Open the Proxmox console">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 8 4 4-4 4M12 17h7"/></svg>Console</button>
         ${open ? `<a class="btn sm" href="${esc(open)}" target="_blank" rel="noopener">Open ↗</a>` : ""}
-        ${updBtn}${S.me.auth && g.enrolled ? `<button class="ibtn" data-enroll title="Update settings" style="width:34px;height:34px">⚙</button>` : ""}
+        ${updBtn}${rbBtn}${S.me.auth && g.enrolled ? `<button class="ibtn" data-enroll title="Update settings" style="width:34px;height:34px">⚙</button>` : ""}
         <span class="up">${run ? fmtUp(g.uptime) : ""}</span>
       </div>`;
     if (oldIco) c.el.querySelector(".top > .ico").replaceWith(oldIco);
     c.el.querySelector("[data-console]").onclick = () => window.open(consoleUrl(g), `pve-${g.id}`, "width=1100,height=700");
     const ub = c.el.querySelector("[data-upd]"); if (ub) ub.onclick = () => openUpdate([g.id]);
     c.el.querySelectorAll("[data-enroll]").forEach(b => b.onclick = () => openEnroll(g));
+    const rb = c.el.querySelector("[data-reboot]"); if (rb) rb.onclick = () => rebootGuest(g);
     grid.appendChild(c.el);  // keeps the order
   });
   for (const [k, c] of S.pxCards) if (!seen.has(k)){ c.el.remove(); S.pxCards.delete(k); }
@@ -1104,7 +1111,7 @@ function renderJob(j){
         <div class="stat"><div class="sv">${s.upgraded}</div><div class="sk">packages</div></div>
         <div class="stat"><div class="sv">${mmss(secs)}</div><div class="sk">time</div></div>
         <div class="stat"><div class="sv">${s.skipped}</div><div class="sk">skipped</div></div></div>
-        ${s.reboot?.length ? `<div class="rbnote">⟳ Reboot recommended for <b>${s.reboot.map(esc).join(", ")}</b>. Do it from Proxmox whenever it suits you.</div>` : ""}` : ""}`;
+        ${s.reboot?.length ? `<div class="rbnote">⟳ Reboot recommended for <b>${s.reboot.map(esc).join(", ")}</b>. Use the <b>Reboot</b> buttons below whenever it suits you.</div>` : ""}` : ""}`;
   }
 
   // one card per machine
@@ -1132,8 +1139,13 @@ function renderJob(j){
     bar.firstElementChild.style.width = `${st === "ok" || st === "failed" ? 100 : Math.max(2, g.pct || 0)}%`;
     const x = el.querySelector(".gx");
     if (st === "running") x.innerHTML = `<div class="gpkg">${g.pkg ? "↳ " + esc(g.pkg) : ""}</div>`;
-    else if (st === "ok" && g.pkgs?.length && !x.querySelector("details"))
-      x.innerHTML = `<details><summary>Show the ${g.pkgs.length} packages</summary><div class="pkgs">${g.pkgs.map(p => `<span>${esc(p)}</span>`).join("")}</div></details>`;
+    else if (st === "ok" && !x.dataset.done){
+      x.dataset.done = "1";
+      x.innerHTML = (g.pkgs?.length ? `<details><summary>Show the ${g.pkgs.length} packages</summary><div class="pkgs">${g.pkgs.map(p => `<span>${esc(p)}</span>`).join("")}</div></details>` : "")
+        + (g.reboot && S.me.auth ? `<button class="btn sm warn" data-rb>⟳ Reboot ${esc(g.name)} now</button>` : "");
+      const rbb = x.querySelector("[data-rb]");
+      if (rbb) rbb.onclick = () => rebootGuest({...guestInfo(g.id), id:g.id, name:g.name, enrolled:g.ip});
+    }
     else if (st !== "ok") x.innerHTML = "";
   });
 
@@ -1150,8 +1162,11 @@ setInterval(() => { const c = $("#upClock"); if (c && S.job.last?.running) c.tex
 
 /* ================================================================ set up updates */
 let enGuest = null;
-function openEnroll(g){
+function openEnroll(g, note){
   needAuth(() => {
+    const n = $("#enNote");
+    const msg = note || (g.enrolled && (g.scriptV || 1) < 2 ? "This machine uses an older version of the update script. Run the command below once more to enable the <b>Reboot</b> button, then press <b>Test again and save</b>." : "");
+    n.innerHTML = msg; n.style.display = msg ? "" : "none";
     enGuest = g;
     const lxc = g.type === "lxc";
     $("#enTitle").textContent = g.enrolled ? `Updates for ${g.name}` : `Set up updates for ${g.name}`;
@@ -1193,6 +1208,25 @@ $("#enRemove").onclick = async () => {
   try { await api("api/guests/remove", {method:"POST", body:{id:g.id}}); toast(`${g.name} will no longer be updated from here`); poll(); }
   catch (x){ toast(x.message, {bad:true}); }
 };
+
+/* ================================================================ reboot */
+async function rebootGuest(g){
+  needAuth(async () => {
+    const self = g.enrolled && g.enrolled === location.hostname;
+    const ok = await confirmBox(`Reboot ${g.name}?`,
+      (self ? "This is the dashboard itself, so this page will be unavailable for about 30 seconds and then reconnect. " : "")
+      + "Services on this machine will be unavailable for a short while (usually under a minute).", "Reboot");
+    if (!ok) return;
+    try {
+      await api("api/guests/reboot", {method:"POST", body:{id:g.id}});
+      toast(`${g.name} is rebooting…`);
+      setTimeout(poll, 15000); setTimeout(poll, 45000);
+    } catch (x){
+      if (x.status === 409) openEnroll({...g, scriptV:1}, "To allow reboots from the dashboard, run the command below once more on this machine, then press <b>Test again and save</b>. Afterwards the <b>Reboot</b> button works.");
+      else toast(x.message, {bad:true, ms:7000});
+    }
+  });
+}
 
 /* ================================================================ version */
 async function loadVersion(force){

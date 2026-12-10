@@ -450,6 +450,10 @@ def proxmox():
             g["ips"] = ips.get(str(g["id"]), [])
             e = enrolled.get(str(g["id"]))
             g["enrolled"] = e.get("ip") if e else None
+            g["scriptV"] = int(e.get("v", 1)) if e else None
+            ra = (e or {}).get("reboot_at")
+            # the guest has rebooted when its uptime is shorter than the time since the flag was set
+            g["rebootNeeded"] = bool(ra) and not (g["status"] == "running" and 0 < (g.get("uptime") or 0) < time.time() - ra)
             if not g["ips"] and e:
                 g["ips"] = [e["ip"]]
     return out
@@ -494,9 +498,15 @@ def enroll_guest(guest_id, ip, name):
         elif "Connection refused" in hint:
             hint = "no SSH server is running. Did you run the command on the machine?"
         raise ValueError(f"Could not connect to {ip}: {hint or 'unknown error'}")
+    m = re.search(r"homelab-dashboard-update (\d+)", p.stdout)
+    script_v = int(m.group(1)) if m else 1
     with _file_lock:
         cfg = load_config()
-        cfg.setdefault("guests", {})[str(int(guest_id))] = {"ip": ip, "name": name, "at": int(time.time())}
+        old = (cfg.get("guests") or {}).get(str(int(guest_id))) or {}
+        entry = {"ip": ip, "name": name, "at": int(time.time()), "v": script_v}
+        if old.get("reboot_at"):
+            entry["reboot_at"] = old["reboot_at"]
+        cfg.setdefault("guests", {})[str(int(guest_id))] = entry
         write_json(CONFIG, cfg, 0o600)
     with _px_lock:
         _px["at"] = 0
@@ -512,6 +522,41 @@ def remove_guest(guest_id):
         os.remove(kh)
     with _px_lock:
         _px["at"] = 0
+
+
+def reboot_guest(guest_id):
+    cfg = load_config()
+    e = (cfg.get("guests") or {}).get(str(int(guest_id)))
+    if not e:
+        raise ValueError("This machine is not set up from the dashboard")
+    if int(e.get("v", 1)) < 2:
+        raise ValueError("NEEDS_RESETUP")
+    try:
+        p = subprocess.run(guest_cmd(guest_id, e["ip"], "reboot"), capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"{e['ip']} did not answer") from None
+    if "@@REBOOTING" not in p.stdout:
+        msg = (p.stderr or p.stdout).strip().splitlines()
+        raise ValueError(f"Reboot failed: {msg[-1] if msg else 'unknown error'}")
+    with _px_lock:
+        _px["at"] = 0
+
+
+def mark_reboot(guest_ids_needing, guest_ids_ok):
+    """Remembers which guests need a reboot after an update (cleared automatically once they have rebooted)."""
+    with _file_lock:
+        cfg = load_config()
+        gs = cfg.get("guests") or {}
+        now = int(time.time())
+        for gid in guest_ids_ok:
+            e = gs.get(str(gid))
+            if e is None:
+                continue
+            if gid in guest_ids_needing:
+                e.setdefault("reboot_at", now)
+            else:
+                e.pop("reboot_at", None)
+        write_json(CONFIG, cfg, 0o600)
 
 
 def guest_script(local_ip):
@@ -670,6 +715,11 @@ def _run_update(plan):
                 done["reboot"].append(p["name"])
         with _job_lock:
             _job["summary"] = done
+            ok_ids = [g["id"] for g in _job["guests"].values() if g.get("state") == "ok"]
+            reboot_ids = [g["id"] for g in _job["guests"].values() if g.get("state") == "ok" and g.get("reboot")]
+        mark_reboot(reboot_ids, ok_ids)
+        with _px_lock:
+            _px["at"] = 0
     except Exception as exc:  # noqa: BLE001
         with _job_lock:
             _job["error"] = str(exc)
@@ -877,6 +927,18 @@ class Handler(SimpleHTTPRequestHandler):
                 if not re.fullmatch(r"\d{1,9}", gid):
                     return self._json({"error": "Invalid machine"}, 400)
                 enroll_guest(gid, str(body.get("ip", "")).strip(), _text(body.get("name"), "Name", 60) or gid)
+                return self._json({"ok": True})
+            if path == "/api/guests/reboot":
+                gid = str(body.get("id", ""))
+                if not re.fullmatch(r"\d{1,9}", gid):
+                    return self._json({"error": "Invalid machine"}, 400)
+                try:
+                    reboot_guest(gid)
+                except ValueError as exc:
+                    if str(exc) == "NEEDS_RESETUP":
+                        return self._json({"error": "This machine needs the setup command once more to allow reboots",
+                                           "needsResetup": True}, 409)
+                    raise
                 return self._json({"ok": True})
             if path == "/api/guests/remove":
                 gid = str(body.get("id", ""))

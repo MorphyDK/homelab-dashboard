@@ -6,8 +6,8 @@
 #   Remove:   curl -fsSL http://DASHBOARD/g | bash -s -- --remove
 #
 # What happens:
-#   * the script /usr/local/sbin/homelab-dashboard-update is installed. It can ONLY answer "hello"
-#     and run apt update + upgrade (never removes packages, respects apt-mark hold).
+#   * the script /usr/local/sbin/homelab-dashboard-update is installed. It can ONLY answer "hello",
+#     run apt update + upgrade (never removes packages, respects apt-mark hold) and reboot the machine.
 #   * the dashboard's key is added to /root/.ssh/authorized_keys, locked to that script
 #     and only from the dashboard's IP. No terminal, no file transfer, no forwarding.
 #   * if no SSH server is present, openssh-server is installed.
@@ -40,10 +40,10 @@ command -v apt-get >/dev/null || die "Only Debian/Ubuntu (apt) is supported"
 step "Update script"
 cat > "$SCRIPT" <<'EOS'
 #!/bin/sh
-# Called ONLY by the dashboard's locked SSH key. Knows two commands: hello and run.
+# Called ONLY by the dashboard's locked SSH key. Knows three commands: hello, run and reboot.
 case "${SSH_ORIGINAL_COMMAND:-}" in
   hello)
-    echo "homelab-dashboard-update 1 $(hostname)" ;;
+    echo "homelab-dashboard-update 2 $(hostname)" ;;
   run)
     exec 9>/run/homelab-dashboard-update.lock
     flock -n 9 || { echo "@@BUSY"; exit 75; }
@@ -54,6 +54,10 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     rc=$?
     [ -f /var/run/reboot-required ] && echo "@@REBOOT"
     exit $rc ;;
+  reboot)
+    echo "@@REBOOTING"
+    nohup setsid sh -c 'sleep 2; systemctl reboot || reboot' >/dev/null 2>&1 </dev/null &
+    exit 0 ;;
   *)
     echo "Rejected" >&2; exit 2 ;;
 esac

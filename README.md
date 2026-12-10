@@ -7,6 +7,7 @@ A sleek, self-hosted dashboard for Proxmox homelabs. Python standard library onl
 - **Proxmox auto-discovery** through the API: containers and VMs with CPU, RAM, IP and uptime
 - **Console button** that opens the built-in Proxmox web terminal
 - **One-click updates**: `apt update && apt upgrade` on the guests you choose, with live progress per machine
+- **Reboot when needed**: machines that need a reboot after an update get a Reboot button
 - **In-browser editing**: add, edit, delete and drag cards. Everything is validated and backed up.
 - **Self-updating** from GitHub releases, with automatic rollback
 
@@ -40,10 +41,10 @@ To remove it again: `curl -fsSL http://DASHBOARD/g | bash -s -- --remove`
 | Proxmox certificate | Pinned to the fingerprint approved during setup. If it changes, the token is never sent. |
 | Viewing status | Open on your LAN |
 | Editing and updates | Login required (PBKDF2, HttpOnly cookie, SameSite=Strict, CSRF header, max 5 attempts per minute) |
-| Access to guests | Only guests you set up. In each guest the key is locked to **one** script (`command=`), only from the dashboard's IP (`from=`), with no terminal or forwarding (`restrict`). The script only knows `hello` and `run`. |
-| Updates | `apt-get upgrade --with-new-pkgs`: never removes packages, keeps your config files, respects `apt-mark hold`. No automatic reboots. |
+| Access to guests | Only guests you set up. In each guest the key is locked to **one** script (`command=`), only from the dashboard's IP (`from=`), with no terminal or forwarding (`restrict`). The script only knows `hello`, `run` and `reboot`. |
+| Updates | `apt-get upgrade --with-new-pkgs`: never removes packages, keeps your config files, respects `apt-mark hold`. Never reboots on its own – only when you press Reboot and confirm. |
 
-**Worst case:** if the dashboard is compromised, an attacker can read status from Proxmox and start `apt upgrade` on the guests you set up. The host itself is out of reach.
+**Worst case:** if the dashboard is compromised, an attacker can read status from Proxmox and run `apt upgrade` or a reboot on the guests you set up. The host itself is out of reach.
 
 ## Files
 
