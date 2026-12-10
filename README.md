@@ -526,6 +526,9 @@ Logs: `journalctl -u homelab-dashboard -f` inside the dashboard container.
 ## 📜 License
 
 [MIT](LICENSE) © MorphyDK
+## 🤝 Credits
+
+Built by [MorphyDK](https://github.com/MorphyDK) together with Claude by Anthropic.
 
 <div align="center">
 <br>
