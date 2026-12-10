@@ -443,7 +443,11 @@ def proxmox():
             _px["ips_busy"] = True
             threading.Thread(target=_refresh_ips, args=(cfg, data["node"]["name"], data["guests"]), daemon=True).start()
     out = {"configured": True, "error": err, "pveWeb": cfg["pve_url"].rstrip("/"), "guestScriptV": GUEST_SCRIPT_V,
-           "repo": cfg.get("github_repo") or ""}
+           "repo": cfg.get("github_repo") or "", "checking": _checking["busy"], "checkedAt": int(_checking["at"] * 1000)}
+    if data and not err:
+        _cleanup_missing(cfg, {str(g["id"]) for g in data["guests"]})
+        cfg = load_config()
+    pend = read_json(PENDING, {})
     if data:
         out.update(clone_json(data))
         enrolled = cfg.get("guests") or {}
@@ -453,12 +457,33 @@ def proxmox():
             g["enrolled"] = e.get("ip") if e else None
             g["scriptV"] = int(e.get("v", 1)) if e else None
             g["unreachable"] = bool((e or {}).get("unreachable"))
+            g["pending"] = pend.get(str(g["id"])) if e else None
             ra = (e or {}).get("reboot_at")
             # the guest has rebooted when its uptime is shorter than the time since the flag was set
             g["rebootNeeded"] = bool(ra) and not (g["status"] == "running" and 0 < (g.get("uptime") or 0) < time.time() - ra)
             if not g["ips"] and e:
                 g["ips"] = [e["ip"]]
     return out
+
+
+_missing_since = {}
+
+
+def _cleanup_missing(cfg, present):
+    """Forgets set-up guests that have been gone from Proxmox for 15 minutes (deleted machines).
+    The delay protects against short API hiccups."""
+    if not present:
+        return
+    now = time.time()
+    gone = []
+    for gid in list((cfg.get("guests") or {}).keys()):
+        if gid in present:
+            _missing_since.pop(gid, None)
+        elif now - _missing_since.setdefault(gid, now) > 900:
+            gone.append(gid)
+    for gid in gone:
+        remove_guest(gid)
+        _missing_since.pop(gid, None)
 
 
 def clone_json(obj):
@@ -468,7 +493,9 @@ def clone_json(obj):
 # ---------------------------------------------------------------- guests (updates over SSH)
 
 KNOWN_DIR = os.path.join(STATE, "known_hosts.d")
-GUEST_SCRIPT_V = 3  # newest version of the update script in guest.sh
+GUEST_SCRIPT_V = 4  # newest version of the update script in guest.sh
+PENDING = os.path.join(STATE, "pending.json")
+CHECK_EVERY = 6 * 3600
 
 
 def guest_cmd(guest_id, ip, command, first=False):
@@ -513,6 +540,8 @@ def enroll_guest(guest_id, ip, name):
         write_json(CONFIG, cfg, 0o600)
     with _px_lock:
         _px["at"] = 0
+    if script_v >= 4:
+        threading.Thread(target=check_pending, kwargs={"only": {str(int(guest_id))}}, daemon=True).start()
 
 
 def remove_guest(guest_id):
@@ -520,6 +549,7 @@ def remove_guest(guest_id):
         cfg = load_config()
         (cfg.get("guests") or {}).pop(str(int(guest_id)), None)
         write_json(CONFIG, cfg, 0o600)
+    forget_guest_files(guest_id)
     kh = os.path.join(KNOWN_DIR, str(int(guest_id)))
     if os.path.exists(kh):
         os.remove(kh)
@@ -555,10 +585,12 @@ def mark_reboot(guest_ids_needing, guest_ids_ok):
             e = gs.get(str(gid))
             if e is None:
                 continue
-            if gid in guest_ids_needing:
-                e.setdefault("reboot_at", now)
-            else:
+            if gid not in guest_ids_needing:
                 e.pop("reboot_at", None)
+        for gid in guest_ids_needing:
+            e = gs.get(str(gid))
+            if e is not None:
+                e.setdefault("reboot_at", now)
         write_json(CONFIG, cfg, 0o600)
 
 
@@ -574,6 +606,23 @@ def guest_script(local_ip):
             .replace("__REPO__", repo).replace("__VERSION__", version()))
 
 
+BOOTSTRAP = """#!/bin/sh
+# MorphyDK Homelab Dashboard - setup bootstrap. Works as root and with sudo.
+U="http://__HOST__/guest.sh"
+S=""
+if [ "$(id -u)" -ne 0 ]; then
+  if command -v sudo >/dev/null 2>&1; then S="sudo"; else echo "Please run this as root (e.g. su -)"; exit 1; fi
+fi
+if command -v curl >/dev/null 2>&1; then curl -fsSL "$U" | $S bash -s -- "$@"
+elif command -v wget >/dev/null 2>&1; then wget -qO- "$U" | $S bash -s -- "$@"
+else echo "Neither curl nor wget found. Install one: apt install curl"; exit 1; fi
+"""
+
+
+def bootstrap_script(host):
+    return BOOTSTRAP.replace("__HOST__", host)
+
+
 def _hello(gid, e):
     try:
         p = subprocess.run(guest_cmd(gid, e["ip"], "hello"), capture_output=True, text=True, timeout=15)
@@ -586,9 +635,9 @@ def _hello(gid, e):
 _recheck_lock = threading.Lock()
 
 
-def recheck_versions():
+def recheck_versions(wait=False):
     """Asks every set-up guest which script version it has (read-only 'hello')."""
-    if not _recheck_lock.acquire(blocking=False):
+    if not _recheck_lock.acquire(blocking=wait, timeout=60 if wait else -1):
         return
     try:
         guests = dict(load_config().get("guests") or {})
@@ -622,9 +671,74 @@ def _recheck_loop():
         time.sleep(600)
 
 
+_checking = {"busy": False, "at": 0.0}
+
+
+def _check_one(item):
+    gid, e = item
+    try:
+        p = subprocess.run(guest_cmd(gid, e["ip"], "check"), capture_output=True, text=True, timeout=180)
+    except (subprocess.TimeoutExpired, OSError):
+        return gid, None
+    m = re.search(r"@@PENDING (\d+) (\d+)", p.stdout)
+    if not m:
+        return gid, None
+    return gid, {"n": int(m.group(1)), "s": int(m.group(2)), "reboot": "@@REBOOT" in p.stdout, "at": int(time.time())}
+
+
+def check_pending(only=None):
+    """Asks guests (script v4+) how many updates are waiting. Read-only on the guests."""
+    with _px_lock:
+        if _checking["busy"]:
+            return
+        _checking["busy"] = True
+        running = {str(g["id"]) for g in (_px["data"] or {}).get("guests", []) if g["status"] == "running"} if _px["data"] else None
+    try:
+        guests = {gid: e for gid, e in (load_config().get("guests") or {}).items()
+                  if int(e.get("v", 1)) >= 4 and (running is None or gid in running) and (only is None or gid in only)}
+        if not guests:
+            return
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            found = dict(pool.map(_check_one, guests.items()))
+        with _file_lock:
+            pend = read_json(PENDING, {})
+            for gid, r in found.items():
+                if r:
+                    pend[gid] = r
+            write_json(PENDING, pend, 0o644)
+        needs = [int(g) for g, r in found.items() if r and r["reboot"]]
+        if needs:
+            mark_reboot(needs, [])
+    finally:
+        with _px_lock:
+            _checking.update(busy=False, at=time.time())
+            _px["at"] = 0
+
+
+def _check_loop():
+    time.sleep(120)
+    while True:
+        try:
+            check_pending()
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(CHECK_EVERY)
+
+
+def forget_guest_files(gid):
+    kh = os.path.join(KNOWN_DIR, str(int(gid)))
+    if os.path.exists(kh):
+        os.remove(kh)
+    with _file_lock:
+        pend = read_json(PENDING, {})
+        if pend.pop(str(gid), None) is not None:
+            write_json(PENDING, pend, 0o644)
+
+
 def update_scripts():
     """Asks guests with script v3+ to update themselves from the GitHub release matching this dashboard."""
     tag = "v" + version()
+    recheck_versions(wait=True)  # act on fresh versions, never on stale ones
     guests = load_config().get("guests") or {}
     todo = {gid: e for gid, e in guests.items() if int(e.get("v", 1)) < GUEST_SCRIPT_V}
 
@@ -645,6 +759,7 @@ def update_scripts():
     with ThreadPoolExecutor(max_workers=6) as pool:
         results = list(pool.map(one, todo.items()))
     recheck_versions()
+    threading.Thread(target=check_pending, daemon=True).start()
     return results
 
 
@@ -799,6 +914,11 @@ def _run_update(plan):
             ok_ids = [g["id"] for g in _job["guests"].values() if g.get("state") == "ok"]
             reboot_ids = [g["id"] for g in _job["guests"].values() if g.get("state") == "ok" and g.get("reboot")]
         mark_reboot(reboot_ids, ok_ids)
+        with _file_lock:
+            pend = read_json(PENDING, {})
+            for gid in ok_ids:
+                pend[str(gid)] = {"n": 0, "s": 0, "reboot": gid in reboot_ids, "at": int(time.time())}
+            write_json(PENDING, pend, 0o644)
         threading.Thread(target=recheck_versions, daemon=True).start()
         with _px_lock:
             _px["at"] = 0
@@ -942,8 +1062,12 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             return self._json({"error": str(exc)}, 500)
         if path in ("/g", "/guest.sh"):
+            local = self.connection.getsockname()[0]
+            host = self.headers.get("Host", "")
+            if not re.fullmatch(r"[A-Za-z0-9.\-]+(:\d{1,5})?", host):
+                host = local
             try:
-                body = guest_script(self.connection.getsockname()[0]).encode()
+                body = (bootstrap_script(host) if path == "/g" else guest_script(local)).encode()
             except OSError:
                 return self.send_error(503, "The dashboard is not fully set up")
             self.send_response(200)
@@ -1022,8 +1146,11 @@ class Handler(SimpleHTTPRequestHandler):
                                            "needsResetup": True}, 409)
                     raise
                 return self._json({"ok": True})
+            if path == "/api/guests/check":
+                threading.Thread(target=check_pending, daemon=True).start()
+                return self._json({"ok": True})
             if path == "/api/guests/recheck":
-                recheck_versions()
+                recheck_versions(wait=True)
                 return self._json({"ok": True})
             if path == "/api/guests/update-scripts":
                 return self._json({"ok": True, "results": update_scripts()})
@@ -1141,6 +1268,7 @@ def main():
     port = args.port or int(load_config().get("port") or os.environ.get("PORT", 8080))
     server = ThreadingHTTPServer((args.bind, port), Handler)
     threading.Thread(target=_recheck_loop, daemon=True).start()
+    threading.Thread(target=_check_loop, daemon=True).start()
     server.daemon_threads = True
     print(f"MorphyDK Homelab v{version()} running on http://{args.bind}:{port}", flush=True)
     try:

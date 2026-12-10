@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # MorphyDK Homelab Dashboard __VERSION__ - prepares this machine for updates from the dashboard.
 #
-#   Set up:   curl -fsSL http://DASHBOARD/g | bash            (as root, e.g. in a container)
-#             curl -fsSL http://DASHBOARD/g | sudo bash       (in a VM with sudo)
-#   Remove:   curl -fsSL http://DASHBOARD/g | bash -s -- --remove
+#   Set up:   curl -fsSL http://DASHBOARD/g | sh       (works as root and with sudo)
+#             wget -qO- http://DASHBOARD/g | sh        (if curl is missing)
+#   Remove:   curl -fsSL http://DASHBOARD/g | sh -s -- --remove
 #   (--refresh only rewrites the update script; used by the script's own selfupdate)
 #
 # What happens:
 #   * the script /usr/local/sbin/homelab-dashboard-update is installed. It can ONLY answer "hello",
-#     run apt update + upgrade (never removes packages, respects apt-mark hold), reboot the machine,
+#     count waiting updates (read-only), run apt update + upgrade (never removes packages,
+#     respects apt-mark hold), reboot the machine,
 #     and update itself from YOUR GitHub repo (never from the dashboard).
 #   * the dashboard's key is added to /root/.ssh/authorized_keys, locked to that script
 #     and only from the dashboard's IP. No terminal, no file transfer, no forwarding.
@@ -28,7 +29,7 @@ ok(){  echo -e " ${G}✓${N} $*"; }
 step(){ echo -e " ${C}›${N} $*"; }
 die(){ echo -e " ${R}✗ $*${N}" >&2; exit 1; }
 
-[[ $EUID -eq 0 ]] || die "Must be run as root. Use: curl -fsSL http://$FROM/g | sudo bash"
+[[ $EUID -eq 0 ]] || die "Must be run as root. Use: curl -fsSL http://$FROM/g | sh"
 if [[ "$MODE" != "--refresh" ]]; then
   [[ "$PUBKEY" == ssh-ed25519* ]] || die "The script must be downloaded from the dashboard (http://DASHBOARD/g)"
 fi
@@ -47,10 +48,19 @@ command -v apt-get >/dev/null || die "Only Debian/Ubuntu (apt) is supported"
 step "Update script"
 cat > "$SCRIPT" <<'EOS'
 #!/bin/sh
-# Called ONLY by the dashboard's locked SSH key. Knows four commands: hello, run, reboot and selfupdate.
+# Called ONLY by the dashboard's locked SSH key. Knows five commands: hello, check, run, reboot and selfupdate.
 case "${SSH_ORIGINAL_COMMAND:-}" in
   hello)
-    echo "homelab-dashboard-update 3 $(hostname)" ;;
+    echo "homelab-dashboard-update 4 $(hostname)" ;;
+  check)
+    # Read-only: refreshes the package lists and COUNTS waiting updates. Installs nothing.
+    exec 9>/run/homelab-dashboard-update.lock
+    flock -n 9 || { echo "@@BUSY"; exit 75; }
+    export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+    apt-get update -qq -o DPkg::Lock::Timeout=60 >/dev/null 2>&1 || true
+    apt-get -s upgrade --with-new-pkgs 2>/dev/null | awk '/^Inst /{n++; if (tolower($0) ~ /security/) s++} END {printf "@@PENDING %d %d\n", n+0, s+0}'
+    [ -f /var/run/reboot-required ] && echo "@@REBOOT"
+    exit 0 ;;
   run)
     exec 9>/run/homelab-dashboard-update.lock
     flock -n 9 || { echo "@@BUSY"; exit 75; }

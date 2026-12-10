@@ -315,6 +315,13 @@
   .stat .sk{font-size:11.5px;color:var(--muted);margin-top:3px}
   .rbnote{margin-top:14px;padding:11px 14px;border-radius:12px;background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.3);color:#fcd34d;font-size:13.5px;text-align:left}
 
+  .pendrow{display:flex;gap:6px;flex-wrap:wrap;margin-top:-4px}
+  .pend{font-family:var(--mono);font-size:11px;font-weight:600;padding:3px 8px;border-radius:7px;background:rgba(124,156,255,.14);color:#c7d2fe}
+  .pend.sec{background:rgba(248,113,113,.14);color:#fca5a5}
+  .pend.ok{background:rgba(52,211,153,.1);color:var(--up);font-weight:500}
+  .ucount{display:none;min-width:22px;height:22px;padding:0 7px;border-radius:11px;background:linear-gradient(135deg,#5b7cfa,#8b5cf6);color:#fff;font-size:12px;font-weight:700;align-items:center;justify-content:center;font-family:var(--mono)}
+  .ucount.show{display:inline-flex}
+  .checkrow{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
   .scrow{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:11px;background:var(--panel);border:1px solid var(--line);font-size:14px;margin-bottom:6px}
   .scrow .pid{font-family:var(--mono);font-size:12px;color:var(--dim);width:60px}
   .scrow .st{margin-left:auto;font-size:12.5px;color:var(--muted)}
@@ -376,7 +383,7 @@
     </div>
     <div class="actions-top">
       <button class="btn" id="btnUpdate" title="Update the Linux machines on Proxmox">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span class="lbl">Update</span></button>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span class="lbl">Update</span><span class="ucount" id="updCount"></span></button>
       <button class="btn" id="btnEdit" title="Edit services (E)">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="m14 6 4 4"/></svg><span class="lbl">Edit</span></button>
       <button class="btn" id="btnAuth" title="Log in">
@@ -419,12 +426,12 @@
 <dialog id="dlgItem"><form class="dlg" id="itemForm" novalidate>
   <h3 id="itemTitle">New service</h3>
   <p class="lead">Fill in the address first and the IP and port are filled in for you.</p>
-  <div class="field"><label for="fName">Name *</label><input id="fName" maxlength="60" placeholder="e.g. Plex"></div>
-  <div class="field"><label for="fDesc">Description</label><input id="fDesc" maxlength="120" placeholder="e.g. CT 108 · movies and shows"></div>
-  <div class="field"><label for="fUrl">Address (opened on click)</label><input id="fUrl" placeholder="http://192.168.1.30:32400/web"><div class="hint">Leave empty if the card should not be clickable.</div></div>
+  <div class="field"><label for="fName">Name *</label><input id="fName" maxlength="60" placeholder="e.g. Nextcloud"></div>
+  <div class="field"><label for="fDesc">Description</label><input id="fDesc" maxlength="120" placeholder="e.g. CT 120 · file sync"></div>
+  <div class="field"><label for="fUrl">Address (opened on click)</label><input id="fUrl" placeholder="https://192.168.1.10:8443"><div class="hint">Leave empty if the card should not be clickable.</div></div>
   <div class="row2">
-    <div class="field"><label for="fHost">IP / hostname (checked)</label><input id="fHost" placeholder="192.168.1.30"></div>
-    <div class="field"><label for="fPort">Port</label><input id="fPort" inputmode="numeric" placeholder="32400"></div>
+    <div class="field"><label for="fHost">IP / hostname (checked)</label><input id="fHost" placeholder="192.168.1.10"></div>
+    <div class="field"><label for="fPort">Port</label><input id="fPort" inputmode="numeric" placeholder="8443"></div>
   </div>
   <div class="field"><label for="fIcon">Icon</label>
     <div class="iconrow"><div class="ico" id="fIconPrev"></div><input id="fIcon" placeholder="e.g. plex, synology, proxmox"></div>
@@ -524,7 +531,7 @@ function tick(){
   $("#greet").textContent = h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
   if (S.lastCheck) $("#last").textContent = ago(S.lastCheck);
 }
-function ago(t){ const s = Math.round((Date.now()-t)/1000); return s < 5 ? "just now" : s < 60 ? `${s}s ago` : `${Math.round(s/60)}m ago`; }
+function ago(t){ const s = Math.round((Date.now()-t)/1000); return s < 5 ? "just now" : s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s/60)}m ago` : s < 86400 ? `${Math.round(s/3600)}h ago` : `${Math.round(s/86400)}d ago`; }
 const fmtBytes = b => b >= 1000*1048576 ? (b/1073741824).toFixed(1) + " GB" : Math.round((b||0)/1048576) + " MB";
 function fmtUp(s){ if (!s) return ""; const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60);
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; }
@@ -789,6 +796,7 @@ function renderPx(){
         <div class="meta"><div class="name">${esc(g.name)}${g.rebootNeeded ? `<span class="rb">⟳ reboot</span>` : ""}</div><div class="desc">${g.type === "lxc" ? "CT" : "VM"} ${g.id}${g.onboot ? " · autostart" : ""}</div>
           <div class="addr">${esc(ip || (run ? "IP unknown" : "—"))}</div></div>
         <span class="badge ${run ? "run" : "stop"}">${run ? "RUNNING" : "STOPPED"}</span></div>
+      ${pendChip(g, run)}
       ${run ? `<div class="meters">${meter("CPU", cpuP, cpuP.toFixed(1) + "%")}${meter("RAM", memP, `${fmtBytes(g.mem)} / ${fmtBytes(g.maxmem)}`.replace(/ GB \/ /, " / ").replace(/ MB \/ (?=.*MB)/, " / "))}</div>` : ""}
       <div class="gacts">
         <button class="btn sm" data-console title="Open the Proxmox console">
@@ -807,8 +815,25 @@ function renderPx(){
   });
   for (const [k, c] of S.pxCards) if (!seen.has(k)){ c.el.remove(); S.pxCards.delete(k); }
   setTimeout(() => grid.querySelectorAll(".anim").forEach(el => el.classList.remove("anim")), 700);
+  updateCount();
   filter(false);
   footer();
+}
+
+function pendChip(g, run){
+  if (!g.enrolled || !g.pending || !run) return "";
+  const p = g.pending, when = `checked ${ago(p.at * 1000)}`;
+  if (!p.n) return `<div class="pendrow"><span class="pend ok" title="${when}">✓ up to date</span></div>`;
+  return `<div class="pendrow"><span class="pend" title="${when}">↑ ${p.n} ${p.n === 1 ? "update" : "updates"}</span>${p.s ? `<span class="pend sec" title="${when}">${p.s} security</span>` : ""}</div>`;
+}
+function checkedText(){
+  if (S.px?.checking) return "checking all machines…";
+  return S.px?.checkedAt ? `last checked ${ago(S.px.checkedAt)}` : "checked automatically every 6 hours";
+}
+function updateCount(){
+  const n = (S.px?.guests || []).filter(g => g.enrolled && g.status === "running" && g.pending).reduce((a, g) => a + (g.pending.n || 0), 0);
+  const el = $("#updCount"); el.textContent = n; el.classList.toggle("show", n > 0 && S.me.auth);
+  $("#btnUpdate").title = n ? `${n} updates waiting on your machines` : "Update the Linux machines on Proxmox";
 }
 
 /* ================================================================ search */
@@ -1061,11 +1086,20 @@ function openUpdate(ids){
       : `<div class="note">None of the machines are set up for updates yet. Press <b>Set up updates</b> on a machine to get started. It only needs to be done once per machine.</div>`}
       <div class="plan">${list.map(g => { const why = updatable(g); return `
         <div class="prow ${why ? "no" : ""}"><span class="pid">${g.type === "lxc" ? "CT" : "VM"} ${g.id}</span><b>${esc(g.name)}</b>
-        <span class="why">${why ? esc(why) : "✓ will be updated"}</span></div>`; }).join("")}</div>
+        <span class="why">${why ? esc(why) : "✓ will be updated" + (g.pending ? (g.pending.n ? ` · ${g.pending.n} waiting` : " · up to date") : "")}</span></div>`; }).join("")}</div>
+      <div class="checkrow"><button class="btn sm" id="upCheck">↻ Check for updates now</button><span id="upChecked">${checkedText()}</span></div>
       <div class="dlg" style="padding:0"><div class="btns" style="margin:0">
         <button class="btn sm" id="upCancel">Cancel</button>
         <button class="btn sm primary" id="upStart" ${n ? "" : "disabled"}>Update ${n} ${word}</button></div></div>`;
     $("#upCancel").onclick = closeDrawer;
+    $("#upCheck").onclick = async () => {
+      const b = $("#upCheck"); b.disabled = true; b.textContent = "Checking…";
+      try { await api("api/guests/check", {method:"POST", body:{}}); } catch (x){ toast(x.message, {bad:true}); }
+      const wait = async (n) => { await new Promise(r => setTimeout(r, 3000)); S.px = await api("api/proxmox").catch(() => S.px); renderPx();
+        if (S.px?.checking && n < 60) return wait(n + 1);
+        if ($("#drBody").contains(b)) openUpdate(ids); };
+      wait(0);
+    };
     $("#upStart").onclick = async () => {
       try {
         await api("api/update", {method:"POST", body:{ids: go.map(g => g.id)}});
@@ -1196,12 +1230,12 @@ function openEnroll(g, note){
     enGuest = g;
     const lxc = g.type === "lxc";
     $("#enTitle").textContent = g.enrolled ? `Updates for ${g.name}` : `Set up updates for ${g.name}`;
-    $("#enCmd").value = `curl -fsSL ${location.origin}/g | ${lxc ? "" : "sudo "}bash`;
+    $("#enCmd").value = `curl -fsSL ${location.origin}/g | sh`;
     $("#enConHint").textContent = lxc ? "The container console logs you in as root." : "In a VM you can also use SSH or a terminal on the desktop.";
     $("#enCmdHint").innerHTML = (lxc
       ? "Paste into the console with <b>Ctrl+Shift+V</b> and press Enter."
       : "The VM console cannot paste text, so type the command. It is short.")
-      + ` No curl? Use <code>wget -qO- ${esc(location.origin)}/g | ${lxc ? "" : "sudo "}bash</code>.`;
+      + ` Works as root and with sudo. No curl? Use <code>wget -qO- ${esc(location.origin)}/g | sh</code> (capital letter O).`;
     $("#enIp").value = g.enrolled || (g.ips || [])[0] || "";
     $("#enRemove").style.display = g.enrolled ? "" : "none";
     $("#enSave").textContent = g.enrolled ? "Test again and save" : "Test and save";
@@ -1230,7 +1264,7 @@ $("#enForm").onsubmit = async e => {
 };
 $("#enRemove").onclick = async () => {
   const g = enGuest; $("#dlgEnroll").close();
-  if (!await confirmBox(`Stop updates for ${g.name}?`, `The dashboard forgets the machine. To also remove the key from the machine, run: curl -fsSL ${location.origin}/g | ${g.type === "lxc" ? "" : "sudo "}bash -s -- --remove`, "Stop updates")) return;
+  if (!await confirmBox(`Stop updates for ${g.name}?`, `The dashboard forgets the machine. To also remove the key from the machine, run: curl -fsSL ${location.origin}/g | sh -s -- --remove`, "Stop updates")) return;
   try { await api("api/guests/remove", {method:"POST", body:{id:g.id}}); toast(`${g.name} will no longer be updated from here`); poll(); }
   catch (x){ toast(x.message, {bad:true}); }
 };
@@ -1260,13 +1294,13 @@ function renderScripts(){
     html += `<div class="onetime"><h4>One last manual step</h4>
       <p>These machines have an older script that cannot update itself yet. After this one time, everything happens with the button above.</p>`;
     if (lxcs.length){
-      const cmd = `for id in ${lxcs.map(g => g.id).join(" ")}; do echo "=== CT $id"; pct exec $id -- bash -c "curl -fsSL ${o}/g | bash || wget -qO- ${o}/g | bash"; done`;
+      const cmd = `for id in ${lxcs.map(g => g.id).join(" ")}; do echo "=== CT $id"; pct exec $id -- sh -c "curl -fsSL ${o}/g | sh || wget -qO- ${o}/g | sh"; done`;
       html += `<p><b>Containers (${lxcs.map(g => esc(g.name)).join(", ")}):</b> open the Proxmox shell and paste this one line. It only runs the command inside the containers; nothing is installed on the host.</p>
         <div class="cmdrow"><input readonly value="${esc(cmd)}" id="scCmd"><button class="btn sm" style="height:40px" id="scCopy">Copy</button></div>
         <button class="btn sm" id="scShell">›_ Open Proxmox shell</button>`;
     }
     if (vms.length){
-      const cmd = `curl -fsSL ${o}/g | sudo bash`;
+      const cmd = `curl -fsSL ${o}/g | sh`;
       html += `<p style="margin-top:12px"><b>VMs (${vms.map(g => esc(g.name)).join(", ")}):</b> log in to each VM (SSH or its desktop terminal) and run:</p>
         <div class="cmdrow"><input readonly value="${esc(cmd)}" id="scCmdVm"><button class="btn sm" style="height:40px" id="scCopyVm">Copy</button></div>`;
     }
