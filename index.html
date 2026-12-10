@@ -445,7 +445,7 @@
 <!-- set up updates -->
 <dialog id="dlgEnroll" style="width:min(600px,calc(100vw - 32px))"><form class="dlg" id="enForm" novalidate>
   <h3 id="enTitle"></h3>
-  <p class="lead">This only needs to be done once per machine. The dashboard gets its own key to the machine, locked so it can <b>only</b> run apt update and upgrade. The Proxmox host is never touched.</p>
+  <p class="lead">This only needs to be done once per machine. The dashboard gets its own key to the machine, locked so it can <b>only</b> run apt update and upgrade, and reboot the machine when you ask it to. The Proxmox host is never touched.</p>
   <div class="field"><label>1 · Open a root terminal on the machine</label>
     <div style="display:flex;gap:8px;align-items:center"><button type="button" class="btn sm" id="enConsole">›_ Open console</button><span class="hint" id="enConHint" style="margin:0"></span></div></div>
   <div class="field"><label>2 · Run this command</label>
@@ -471,6 +471,7 @@
 /* Only used when the page is opened directly as a file (preview). */
 const FALLBACK = {"title":"MorphyDK Homelab","subtitle":"Proxmox · NAS · Network","refresh":15,"slowMs":150,"groups":[{"name":"Infrastructure","items":[{"name":"Proxmox VE","desc":"Hypervisor","url":"https://192.168.1.10:8006","host":"192.168.1.10","port":8006,"icon":"proxmox"},{"name":"Router","desc":"Gateway","url":"https://192.168.1.1","host":"192.168.1.1","port":443,"icon":"unifi"},{"name":"Pi-hole","desc":"DNS","url":"http://192.168.1.4/admin","host":"192.168.1.4","port":80,"icon":"pi-hole"}]},{"name":"Storage","items":[{"name":"NAS","desc":"Synology","url":"https://192.168.1.20:5001","host":"192.168.1.20","port":5001,"icon":"synology"}]},{"name":"Media","items":[{"name":"Plex","desc":"Movies and shows","url":"http://192.168.1.30:32400/web","host":"192.168.1.30","port":32400,"icon":"plex"},{"name":"Immich","desc":"Photos","url":"http://192.168.1.31:2283","host":"192.168.1.31","port":2283,"icon":"immich"}]}]};
 
+const GUEST_SCRIPT_V = 2;  // newest version of the update script in guest.sh
 const ICON_CDN = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/";
 const HISTORY = 24;
 const IS_FILE = location.protocol === "file:";
@@ -482,7 +483,7 @@ const keyOf = it => it.host && it.port ? `${it.host}:${it.port}` : null;
 
 const S = { cfg:null, editing:false, undo:[], me:{auth:false,hasPassword:false,agent:false},
             results:{}, hist:{}, prev:{}, px:null, ver:null, cards:[], pxCards:new Map(),
-            timer:null, lastCheck:0, sel:-1, drag:null, job:{id:0,since:0,open:false,poll:null,view:"plan"} };
+            timer:null, lastCheck:0, rebooted:new Set(), sel:-1, drag:null, job:{id:0,since:0,open:false,poll:null,view:"plan"} };
 
 /* ================================================================ API */
 async function api(path, opts = {}){
@@ -758,6 +759,8 @@ function renderPx(){
       : g.enrolled ? (run ? `<button class="btn sm" data-upd title="apt update + upgrade">Update</button>` : "")
       : `<button class="btn sm" data-enroll title="Prepare the machine for updates">Set up updates</button>`;
     const rbBtn = S.me.auth && g.rebootNeeded && run ? `<button class="btn sm warn" data-reboot title="A reboot is recommended after the last update">⟳ Reboot</button>` : "";
+    const oldScript = S.me.auth && g.enrolled && (g.scriptV || 1) < GUEST_SCRIPT_V;
+    const scrBtn = oldScript ? `<button class="btn sm" data-enroll title="This machine has an older update script. Re-run the setup command once to get the newest abilities (e.g. reboot)">↻ Update script</button>` : "";
     const oldIco = c.icoKey === g.name ? c.el.querySelector(".top > .ico") : null;
     c.icoKey = g.name;
     c.el.classList.toggle("stopped", !run);
@@ -772,7 +775,7 @@ function renderPx(){
         <button class="btn sm" data-console title="Open the Proxmox console">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 8 4 4-4 4M12 17h7"/></svg>Console</button>
         ${open ? `<a class="btn sm" href="${esc(open)}" target="_blank" rel="noopener">Open ↗</a>` : ""}
-        ${updBtn}${rbBtn}${S.me.auth && g.enrolled ? `<button class="ibtn" data-enroll title="Update settings" style="width:34px;height:34px">⚙</button>` : ""}
+        ${updBtn}${rbBtn}${scrBtn}${S.me.auth && g.enrolled && !oldScript ? `<button class="ibtn" data-enroll title="Update settings" style="width:34px;height:34px">⚙</button>` : ""}
         <span class="up">${run ? fmtUp(g.uptime) : ""}</span>
       </div>`;
     if (oldIco) c.el.querySelector(".top > .ico").replaceWith(oldIco);
@@ -1127,7 +1130,7 @@ function renderJob(j){
     }
     const st = g.state || "waiting";
     el.className = "gu " + st.replace(" ", "-");
-    el.querySelector(".gn").innerHTML = `${esc(g.name)}${g.reboot ? `<span class="rb">⟳ reboot recommended</span>` : ""}`;
+    el.querySelector(".gn").innerHTML = `${esc(g.name)}${g.reboot && !S.rebooted.has(g.id) ? `<span class="rb">⟳ reboot recommended</span>` : ""}`;
     const sub = st === "running" ? (g.phase || "")
       : st === "ok" ? (g.upgraded ? `${g.upgraded} ${g.upgraded === 1 ? "package" : "packages"} updated` : "already up to date") + (g.ended ? ` · ${dur(g.ended - g.started)}` : "")
       : st === "failed" ? (g.reason || "failed") : st === "skipped" ? (g.reason || "skipped") : "waiting in queue";
@@ -1142,9 +1145,12 @@ function renderJob(j){
     else if (st === "ok" && !x.dataset.done){
       x.dataset.done = "1";
       x.innerHTML = (g.pkgs?.length ? `<details><summary>Show the ${g.pkgs.length} packages</summary><div class="pkgs">${g.pkgs.map(p => `<span>${esc(p)}</span>`).join("")}</div></details>` : "")
-        + (g.reboot && S.me.auth ? `<button class="btn sm warn" data-rb>⟳ Reboot ${esc(g.name)} now</button>` : "");
+        + (g.reboot && S.me.auth && !S.rebooted.has(g.id) ? `<button class="btn sm warn" data-rb>⟳ Reboot ${esc(g.name)} now</button>` : "");
       const rbb = x.querySelector("[data-rb]");
-      if (rbb) rbb.onclick = () => rebootGuest({...guestInfo(g.id), id:g.id, name:g.name, enrolled:g.ip});
+      if (rbb) rbb.onclick = () => rebootGuest({...guestInfo(g.id), id:g.id, name:g.name, enrolled:g.ip}, () => {
+        rbb.outerHTML = `<span class="btn sm" style="pointer-events:none;color:var(--up);border-color:rgba(52,211,153,.4)">✓ Rebooted</span>`;
+        S.rebooted.add(g.id); const badge = el.querySelector(".rb"); if (badge) badge.remove();
+      });
     }
     else if (st !== "ok") x.innerHTML = "";
   });
@@ -1165,7 +1171,7 @@ let enGuest = null;
 function openEnroll(g, note){
   needAuth(() => {
     const n = $("#enNote");
-    const msg = note || (g.enrolled && (g.scriptV || 1) < 2 ? "This machine uses an older version of the update script. Run the command below once more to enable the <b>Reboot</b> button, then press <b>Test again and save</b>." : "");
+    const msg = note || (g.enrolled && (g.scriptV || 1) < GUEST_SCRIPT_V ? "This machine has an older version of the update script. Run the command below once more, then press <b>Test again and save</b>. This unlocks the newest abilities, such as <b>Reboot</b>." : "");
     n.innerHTML = msg; n.style.display = msg ? "" : "none";
     enGuest = g;
     const lxc = g.type === "lxc";
@@ -1210,7 +1216,7 @@ $("#enRemove").onclick = async () => {
 };
 
 /* ================================================================ reboot */
-async function rebootGuest(g){
+async function rebootGuest(g, onDone){
   needAuth(async () => {
     const self = g.enrolled && g.enrolled === location.hostname;
     const ok = await confirmBox(`Reboot ${g.name}?`,
@@ -1220,6 +1226,7 @@ async function rebootGuest(g){
     try {
       await api("api/guests/reboot", {method:"POST", body:{id:g.id}});
       toast(`${g.name} is rebooting…`);
+      if (onDone) onDone();
       setTimeout(poll, 15000); setTimeout(poll, 45000);
     } catch (x){
       if (x.status === 409) openEnroll({...g, scriptV:1}, "To allow reboots from the dashboard, run the command below once more on this machine, then press <b>Test again and save</b>. Afterwards the <b>Reboot</b> button works.");
