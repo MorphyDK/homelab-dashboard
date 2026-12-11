@@ -58,6 +58,15 @@ Opens the built-in Proxmox web terminal (noVNC / xterm.js) for that exact guest.
 ### ⬆️ One-click updates
 See how many updates — and **security** updates — are waiting on each machine. Press **Update**: only machines with updates waiting are ticked, so up-to-date machines are skipped. Watch the progress live.
 
+### 💾 Storage and disk health
+Every Proxmox storage (local, local-lvm, PBS, NFS shares …) with a fill bar — amber at 85 %, red at 95 % — and the SMART health of every disk in the host. Warnings also show in the Proxmox heading.
+
+### 🟧 Proxmox host updates
+The pve card shows how many updates are waiting for the **host itself**, and whether a new kernel is among them. Read-only: you still update the host in Proxmox, the dashboard never touches it.
+
+### 📱 An app on your phone
+Add it to your iPhone or Android home screen and it opens full screen with its own icon, like a real app.
+
 ### 🛡 Backups at a glance
 Every machine shows when it was last backed up (Proxmox Backup Server or any other backup storage): green when fresh, red when a backup **failed** — hover to see Proxmox's own error message. The Proxmox heading sums it up: *🛡 11/12 backed up · 1 failed*.
 
@@ -519,6 +528,18 @@ Every 6 hours, after every update run, and when you press <i>Check for updates n
 <summary><b>What happens if a machine is off during an update?</b></summary>
 <br>
 Stopped machines are skipped, and a machine that can’t be reached fails with “could not connect (SSH)”. Either way, the others continue, and the summary tells you what happened.
+</details>
+
+<details>
+<summary><b>How do I put the dashboard on my iPhone home screen?</b></summary>
+<br>
+Open the dashboard in <b>Safari</b> → press <b>Share</b> (the square with the arrow) → <b>Add to Home Screen</b> → <b>Add</b>. It gets its own icon and opens full screen without the browser bar. On Android (Chrome): menu ⋮ → <b>Add to Home screen</b>.
+</details>
+
+<details>
+<summary><b>The host updates chip or the disks don't show up</b></summary>
+<br>
+They need the read-only token to be allowed to read the host's update list and disk list. Newer Proxmox versions allow this for the read-only <code>PVEAuditor</code> role; on older versions the dashboard simply leaves them out. Nothing else is affected, and the dashboard never asks for more rights.
 </details>
 
 <details>

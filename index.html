@@ -2,7 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#090b16">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Homelab">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
 <title>Homelab</title>
 <link rel="icon" id="favicon" href="data:,">
 <style>
@@ -326,6 +333,26 @@
   .pend{font-family:var(--mono);font-size:11px;font-weight:600;padding:3px 8px;border-radius:7px;background:rgba(124,156,255,.14);color:#c7d2fe}
   .pend.sec{background:rgba(248,113,113,.14);color:#fca5a5}
   .pend.ok{background:rgba(52,211,153,.1);color:var(--up);font-weight:500}
+  .stgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px;margin-top:14px}
+  .stgrid:empty{display:none}
+  .sthead{grid-column:1/-1;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:10px 0 -2px 2px}
+  .st{padding:15px 17px;border-radius:var(--radius);border:1px solid var(--line);background:var(--panel);backdrop-filter:blur(14px)}
+  .st.warn{border-color:rgba(251,191,36,.45)} .st.bad{border-color:rgba(248,113,113,.55)}
+  .sth{display:flex;align-items:baseline;gap:8px;margin-bottom:10px}
+  .sth b{font-size:14.5px} .sth span{color:var(--dim);font-size:12px;font-family:var(--mono)}
+  .sth em{margin-left:auto;font-style:normal;font-family:var(--mono);font-weight:600;font-size:15px}
+  .st.warn .sth em{color:var(--slow)} .st.bad .sth em{color:var(--down)}
+  .stbar{height:8px;border-radius:99px;background:rgba(255,255,255,.06);overflow:hidden}
+  .stbar i{display:block;height:100%;width:var(--v);border-radius:99px;background:linear-gradient(90deg,var(--accent),var(--accent-2))}
+  .st.warn .stbar i{background:linear-gradient(90deg,#d97706,#fbbf24)} .st.bad .stbar i{background:linear-gradient(90deg,#dc2626,#f87171)}
+  .stt{margin-top:8px;color:var(--muted);font-size:12.5px;font-family:var(--mono)}
+  .st.disks{grid-column:span 2}
+  .dk{display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--line);font-size:13px}
+  .dkn{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dks{color:var(--dim);font-family:var(--mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dkh{margin-left:auto;font-family:var(--mono);font-size:11px;font-weight:600;padding:3px 8px;border-radius:7px;background:rgba(148,163,184,.1);color:var(--muted)}
+  .dkh.ok{background:rgba(52,211,153,.1);color:var(--up)} .dkh.bad{background:rgba(248,113,113,.16);color:#fca5a5}
+  @media (max-width:720px){ .st.disks{grid-column:auto} .dks{display:none} }
   .pend.bk{background:rgba(148,163,184,.1);color:var(--muted);font-weight:500}
   .pend.bk.ok{background:rgba(52,211,153,.08);color:#6ee7b7}
   .pend.bk.warn{background:rgba(251,191,36,.12);color:var(--slow)}
@@ -412,6 +439,9 @@
   .utest{font-size:13px;margin-top:8px;min-height:18px;color:var(--muted)}
   .utest.ok{color:var(--up)} .utest.bad{color:var(--down)}
   @media (max-width:900px){ .btn .lbl{display:none} .card.wide{grid-column:auto} .node .bigstats{grid-template-columns:1fr 1fr} }
+  /* home-screen app on iPhone: keep clear of the notch and the home bar */
+  @supports (padding:max(0px)){ .wrap{padding-top:max(44px,calc(env(safe-area-inset-top) + 20px));padding-left:max(28px,env(safe-area-inset-left));padding-right:max(28px,env(safe-area-inset-right))} }
+  @media (max-width:720px){ .wrap{padding-top:max(28px,calc(env(safe-area-inset-top) + 14px)) !important;padding-left:max(16px,env(safe-area-inset-left)) !important;padding-right:max(16px,env(safe-area-inset-right)) !important} .editbar{bottom:max(22px,calc(env(safe-area-inset-bottom) + 10px))} }
   @media (max-width:720px){ header{grid-template-columns:1fr;gap:18px}.clock{text-align:left} .editbar .info{display:none} .editbar{max-width:calc(100vw - 24px);flex-wrap:wrap;justify-content:center} .wrap{padding:28px 16px 120px} .kbd{display:none} }
   @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.card.anim{opacity:1}}
 </style>
@@ -460,6 +490,7 @@
   <section id="pxSection" class="hidden">
     <div class="gh"><h2 id="pxTitle">Proxmox</h2><span class="cnt" id="pxCnt"></span><div class="rule"></div></div>
     <div class="cards" id="pxCards"></div>
+    <div class="stgrid" id="pxStore"></div>
   </section>
 
   <main id="groups"></main>
@@ -620,6 +651,7 @@ function tick(){
   if (S.lastCheck) $("#last").textContent = ago(S.lastCheck);
 }
 function ago(t){ const s = Math.round((Date.now()-t)/1000); return s < 5 ? "just now" : s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s/60)}m ago` : s < 86400 ? `${Math.round(s/3600)}h ago` : `${Math.round(s/86400)}d ago`; }
+const fmtSize = b => b >= 1024 ** 4 ? (b / 1024 ** 4).toFixed(1) + " TB" : b >= 1024 ** 3 ? Math.round(b / 1024 ** 3) + " GB" : Math.round((b || 0) / 1048576) + " MB";
 const fmtBytes = b => b >= 1000*1048576 ? (b/1073741824).toFixed(1) + " GB" : Math.round((b||0)/1048576) + " MB";
 function fmtUp(s){ if (!s) return ""; const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60);
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; }
@@ -968,9 +1000,11 @@ function renderPx(){
   const n = px.node || {};
   $("#pxTitle").textContent = `Proxmox · ${n.name || "pve"}`;
   const running = px.guests.filter(g => g.status === "running").length;
-  const bs = bkSummary(px);
-  $("#pxCnt").innerHTML = `${running}/${px.guests.length} running${bs.text ? `<span class="${bs.bad ? "bkbad" : ""}">${esc(bs.text)}</span>` : ""}`;
-  $("#pxCnt").title = bs.title;
+  const bs = bkSummary(px), ss = storeSummary(px);
+  $("#pxCnt").innerHTML = `${running}/${px.guests.length} running${bs.text ? `<span class="${bs.bad ? "bkbad" : ""}">${esc(bs.text)}</span>` : ""}`
+    + (ss.text ? `<span class="${ss.bad ? "bkbad" : ""}">${esc(ss.text)}</span>` : "");
+  $("#pxCnt").title = [bs.title, ss.title].filter(Boolean).join("\n");
+  renderStore(px);
 
   // node-kortet
   let node = S.pxCards.get("node");
@@ -986,6 +1020,7 @@ function renderPx(){
   node.el.innerHTML = `
     <div class="top">${iconHTML("proxmox", "P")}<div class="meta"><div class="name">${esc(n.name || "pve")}</div>
       <div class="desc">${esc(ver)} · ${esc(n.model || "")}</div></div>${SVG_GO}</div>
+    ${hostChips(px)}
     <div class="bigstats">
       <div class="bs"><div class="k">CPU</div><div class="v">${cpu.toFixed(1)}%</div><div class="t">${n.cpus || "?"} threads</div></div>
       <div class="bs"><div class="k">RAM</div><div class="v">${Math.round(memPct)}%</div><div class="t">${fmtBytes(n.mem_used)} / ${fmtBytes(n.mem_total)}</div></div>
@@ -1047,6 +1082,40 @@ function renderPx(){
   footer();
 }
 
+// Proxmox host updates (read-only list; you update the host in Proxmox itself)
+function hostChips(px){
+  const a = px.apt; if (!a) return "";
+  const list = a.pk.join(", ") + (a.n > a.pk.length ? " …" : "");
+  if (!a.n) return `<div class="pendrow"><span class="pend ok" title="No updates waiting for the Proxmox host">✓ host up to date</span></div>`;
+  return `<div class="pendrow"><span class="pend" title="${esc(`Waiting on the Proxmox host: ${list}\nUpdate the host in Proxmox: ${px.node?.name || "pve"} → Updates. The dashboard never touches the host.`)}">↑ ${a.n} host ${a.n === 1 ? "update" : "updates"}</span>`
+    + (a.kernel ? `<span class="pend sec" title="A new Proxmox kernel is waiting. It is used after the host is rebooted.">new kernel</span>` : "") + `</div>`;
+}
+// Storage and disk health (read-only)
+const stLevel = pct => pct >= 95 ? "bad" : pct >= 85 ? "warn" : "ok";
+function storeSummary(px){
+  const full = (px.storage || []).filter(st => st.used / st.total * 100 >= 85);
+  const sick = (px.disks || []).filter(d => /fail/i.test(d.health));
+  const parts = [], tips = [];
+  if (full.length){ parts.push(`💾 ${full.map(st => `${st.name} ${Math.round(st.used / st.total * 100)}%`).join(", ")}`); tips.push(`Almost full: ${full.map(st => st.name).join(", ")}`); }
+  if (sick.length){ parts.push(`⚠ ${sick.length} ${sick.length === 1 ? "disk" : "disks"} failing`); tips.push(`Disk health FAILED: ${sick.map(d => `${d.dev} ${d.model}`).join(", ")}`); }
+  return {text: parts.length ? " · " + parts.join(" · ") : "", title: tips.join("\n"),
+          bad: sick.length || full.some(st => st.used / st.total * 100 >= 95)};
+}
+function renderStore(px){
+  const box = $("#pxStore"), sts = px.storage || [], ds = px.disks || [];
+  if (!sts.length && !ds.length){ box.innerHTML = ""; return; }
+  const tiles = sts.map(st => {
+    const pct = st.used / st.total * 100, lv = stLevel(pct);
+    return `<div class="st ${lv}" title="${esc(`${st.name} (${st.type}) · content: ${st.content}${st.shared ? " · shared" : ""}`)}">
+      <div class="sth"><b>${esc(st.name)}</b><span>${esc(st.type)}</span><em>${Math.round(pct)}%</em></div>
+      <div class="stbar"><i style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div>
+      <div class="stt">${fmtSize(st.used)} of ${fmtSize(st.total)} used · ${fmtSize(st.total - st.used)} free</div></div>`; }).join("");
+  const disks = ds.length ? `<div class="st disks"><div class="sth"><b>Disks</b><span>health from SMART</span></div>
+      ${ds.map(d => { const h = d.health.toUpperCase(), cls = /FAIL/.test(h) ? "bad" : /PASS|OK/.test(h) ? "ok" : "unk";
+        return `<div class="dk"><span class="dkn">${esc(d.model || d.dev)}</span><span class="dks">${esc(d.dev)} · ${fmtSize(d.size)}${d.wearout != null ? ` · wearout ${d.wearout}%` : ""}</span>
+          <span class="dkh ${cls}" title="SMART health as reported by Proxmox${d.wearout != null ? ". Wearout is shown exactly as in Proxmox (Disks)" : ""}">${esc(h)}</span></div>`; }).join("")}</div>` : "";
+  box.innerHTML = `<div class="sthead">Storage</div>${tiles}${disks}`;
+}
 function chipRow(g, run){
   const html = pendChip(g, run) + bkChip(g);
   return html ? `<div class="pendrow">${html}</div>` : "";
