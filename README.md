@@ -67,6 +67,8 @@ The pve card shows how many updates are waiting for the **host itself**, and tel
 ### 🗄 Synology NAS
 A compact card for your Synology over SNMP: health badge, DSM version and *update available*, temperature, one chip for all drives and one for the pools (hover for every disk with its temperature), and each volume with a fill bar. A crashed disk or a degraded pool turns the card red and names the problem.
 
+<p align="center"><img src="docs/synology.png" alt="Synology card" width="420"></p>
+
 ### 📱 An app on your phone
 Add it to your iPhone or Android home screen and it opens full screen with its own icon, like a real app.
 
