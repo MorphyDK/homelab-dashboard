@@ -201,6 +201,7 @@ def validate_services(data, old_comm=None):
         "slowMs": 150,
         "pxPos": 0,
         "width": data.get("width") if data.get("width") in ("normal", "wide", "full") else "wide",
+        "bkFresh": data.get("bkFresh") if data.get("bkFresh") in (24, 48, 168, 336) else 24,
         "groups": [],
     }
     try:

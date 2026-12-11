@@ -524,7 +524,7 @@ Stopped machines are skipped, and a machine that can’t be reached fails with �
 <details>
 <summary><b>Where do the backup chips come from? Can the dashboard start backups?</b></summary>
 <br>
-They come from Proxmox's own backup jobs (<i>Datacenter → Backup</i>): the dashboard reads the logs of the last 40 backup runs with the read-only token, so it works with Proxmox Backup Server and any other backup storage. It cannot start backups — keep scheduling them in Proxmox. <b>Green</b> = backed up within 24 hours, <b>amber</b> = 1–3 days, <b>red</b> = older or failed, <b>grey</b> = no backup found.
+They come from Proxmox's own backup jobs (<i>Datacenter → Backup</i>): the dashboard reads the logs of the last 40 backup runs with the read-only token, so it works with Proxmox Backup Server and any other backup storage. It cannot start backups — keep scheduling them in Proxmox. <b>Green</b> = backed up recently, <b>amber</b> = getting old, <b>red</b> = much older or failed, <b>grey</b> = no backup found. What counts as "recent" is your choice under <i>Page settings → A backup counts as fresh for</i>: 1 day (default), 2, 7 or 14 days — pick 7 days if you back up weekly.
 <br><br>
 <b>Tip:</b> if a container fails in <i>snapshot</i> mode (often because of NFS or other mounts inside the container), make a separate backup job for it with <b>Mode: Stop</b>.
 </details>

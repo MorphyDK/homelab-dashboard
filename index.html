@@ -523,6 +523,8 @@
   <div class="field"><label for="sTitle">Title</label><input id="sTitle" maxlength="60"></div>
   <div class="field"><label for="sSub">Subtitle</label><input id="sSub" maxlength="120"></div>
   <div class="field"><label for="sRefresh">Check every … seconds</label><input id="sRefresh" inputmode="numeric"></div>
+  <div class="field"><label for="sBk">A backup counts as fresh for</label><select id="sBk"><option value="24">1 day (daily backups)</option><option value="48">2 days</option><option value="168">7 days (weekly backups)</option><option value="336">14 days</option></select>
+    <div class="hint">Green within this time, amber up to three times as long, red after that.</div></div>
   <div class="field"><label for="sWidth">Page width</label><select id="sWidth"><option value="normal">Normal</option><option value="wide">Wide</option><option value="full">Full screen width</option></select>
     <div class="hint">Move the Proxmox section like any other section: unlock with Edit and use ↑ ↓.</div></div>
   <div class="field"><label class="switch"><input type="checkbox" id="sAuto"> Update the dashboard automatically at night (from GitHub)</label></div>
@@ -1049,13 +1051,16 @@ function chipRow(g, run){
   return html ? `<div class="pendrow">${html}</div>` : "";
 }
 // Backups: read from Proxmox's own backup task logs (read-only)
-const BK_OK = 26 * 3600, BK_WARN = 72 * 3600;
+// "fresh" is a page setting (1, 2, 7 or 14 days); amber up to 3x that, red after
+const bkFreshH = () => [24, 48, 168, 336].includes(S.cfg?.bkFresh) ? S.cfg.bkFresh : 24;
+const bkFreshText = () => ({24:"24 hours", 48:"2 days", 168:"7 days", 336:"14 days"})[bkFreshH()];
 function bkState(g){
   if (!S.px?.backups) return null;
   const b = g.backup || {}, now = Date.now() / 1000;
   if (b.fail && (!b.last || b.fail.at > b.last)) return "fail";
   if (!b.last) return "none";
-  return now - b.last < BK_OK ? "ok" : now - b.last < BK_WARN ? "warn" : "old";
+  const h = bkFreshH() * 3600;
+  return now - b.last < h + 7200 ? "ok" : now - b.last < 3 * h ? "warn" : "old";
 }
 function bkChip(g){
   const st = bkState(g); if (!st) return "";
@@ -1071,8 +1076,8 @@ function bkSummary(px){
   const gs = px.guests, ok = gs.filter(g => bkState(g) === "ok");
   const bad = gs.filter(g => bkState(g) === "fail").map(g => g.name), none = gs.filter(g => bkState(g) === "none").map(g => g.name);
   const old = gs.filter(g => ["warn","old"].includes(bkState(g))).map(g => g.name);
-  const title = [`${ok.length} of ${gs.length} machines backed up within 24 hours`, bad.length && `Failed: ${bad.join(", ")}`,
-    old.length && `Older than a day: ${old.join(", ")}`, none.length && `No backup: ${none.join(", ")}`].filter(Boolean).join("\n");
+  const title = [`${ok.length} of ${gs.length} machines backed up within ${bkFreshText()}`, bad.length && `Failed: ${bad.join(", ")}`,
+    old.length && `Older than ${bkFreshText()}: ${old.join(", ")}`, none.length && `No backup: ${none.join(", ")}`].filter(Boolean).join("\n");
   return {text:` · 🛡 ${ok.length}/${gs.length} backed up${bad.length ? ` · ${bad.length} failed` : ""}`, title, bad:bad.length};
 }
 function pendChip(g, run){
@@ -1365,6 +1370,7 @@ $("#itemDel").onclick = () => { const {gi, ii} = editing; $("#dlgItem").close();
 $("#ebSettings").onclick = () => {
   F("sTitle").value = S.cfg.title || ""; F("sSub").value = S.cfg.subtitle || ""; F("sRefresh").value = S.cfg.refresh || 15;
   F("sWidth").value = ["normal","wide","full"].includes(S.cfg.width) ? S.cfg.width : "wide";
+  F("sBk").value = String(bkFreshH());
   F("sAuto").checked = !!S.ver?.autoUpdate; F("sAuto").disabled = !S.ver?.repo;
   $("#setErr").classList.remove("show"); $("#dlgSettings").showModal();
 };
@@ -1376,7 +1382,8 @@ $("#setForm").onsubmit = async e => {
     try { await api("api/settings", {method:"POST", body:{autoUpdate:F("sAuto").checked}}); } catch (err){ toast(err.message, {bad:true}); }
     loadVersion();
   }
-  const ok = await commit(c => { c.title = F("sTitle").value.trim() || "Homelab"; c.subtitle = F("sSub").value.trim(); c.refresh = r; c.width = F("sWidth").value; }, "Settings saved");
+  const ok = await commit(c => { c.title = F("sTitle").value.trim() || "Homelab"; c.subtitle = F("sSub").value.trim(); c.refresh = r; c.width = F("sWidth").value; c.bkFresh = +F("sBk").value; }, "Settings saved");
+  if (ok && S.px) renderPx();
   if (ok) $("#dlgSettings").close();
 };
 
