@@ -125,10 +125,10 @@
   section{transition:margin-bottom .42s cubic-bezier(.2,.8,.2,1)}
   .gh .cnt.bad{color:#fca5a5}
   /* a card that just changed state gets a short ring */
-  .card.flipped{animation:flipUp 1.4s cubic-bezier(.2,.8,.2,1)}
-  .card.flipped.down{animation-name:flipDown}
-  @keyframes flipUp{0%{box-shadow:0 0 0 0 rgba(52,211,153,.55)}100%{box-shadow:0 0 0 14px rgba(52,211,153,0)}}
-  @keyframes flipDown{0%{box-shadow:0 0 0 0 rgba(248,113,113,.6)}100%{box-shadow:0 0 0 14px rgba(248,113,113,0)}}
+  .card.svc.flipped{opacity:1;--fc:52,211,153;animation:flipRing 1s cubic-bezier(.2,.8,.2,1) 3,flipGlow 4s ease-out}
+  .card.svc.flipped.down{--fc:248,113,113}
+  @keyframes flipRing{0%{box-shadow:0 0 0 0 rgba(var(--fc),.9),0 0 30px rgba(var(--fc),.35)}100%{box-shadow:0 0 0 22px rgba(var(--fc),0),0 0 30px rgba(var(--fc),0)}}
+  @keyframes flipGlow{0%,70%{border-color:rgba(var(--fc),.95);background:linear-gradient(rgba(var(--fc),.16),rgba(var(--fc),.04)),var(--panel)}}
   .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px;min-height:20px}
 
   .card{--mx:50%;--my:50%;position:relative;display:flex;flex-direction:column;gap:14px;padding:18px;border-radius:var(--radius);
@@ -1101,7 +1101,7 @@ function applyStatus(results, record){
     if (record && !IS_FILE && S.prev[c.key] !== undefined && S.prev[c.key] !== r.up)
     { toast(`${c.it.name} is ${r.up ? "back up" : "down"}`, {bad:!r.up});
       c.el.classList.remove("flipped"); void c.el.offsetWidth; c.el.classList.add("flipped");
-      setTimeout(() => c.el.classList.remove("flipped"), 1500); }
+      setTimeout(() => c.el.classList.remove("flipped"), 4100); }
     if (record) S.prev[c.key] = r.up;
   });
   $("#online").textContent = total ? `${up}/${total}` : "–";
