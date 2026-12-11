@@ -677,6 +677,9 @@ def proxmox():
                 _px["data"] = data
     with _px_lock:
         data, err, ips = _px["data"], _px["error"], _px["ips"]
+        if data and time.time() - _bk["at"] > BK_EVERY and not _bk["busy"]:
+            _bk["busy"] = True
+            threading.Thread(target=_refresh_backups, args=(cfg, data["node"]["name"]), daemon=True).start()
         if data and time.time() - _px["ips_at"] > 90 and not _px["ips_busy"]:
             _px["ips_busy"] = True
             threading.Thread(target=_refresh_ips, args=(cfg, data["node"]["name"], data["guests"]), daemon=True).start()
@@ -686,6 +689,10 @@ def proxmox():
         _cleanup_missing(cfg, {str(g["id"]) for g in data["guests"]})
         cfg = load_config()
     pend = read_json(PENDING, {})
+    with _bk_lock:
+        bk = _bk["data"]
+        if bk and bk["runs"]:
+            out["backups"] = {"at": bk["at"], "runs": bk["runs"], "since": bk["since"], "error": _bk.get("err")}
     if data:
         out.update(clone_json(data))
         enrolled = cfg.get("guests") or {}
@@ -696,12 +703,84 @@ def proxmox():
             g["scriptV"] = int(e.get("v", 1)) if e else None
             g["unreachable"] = bool((e or {}).get("unreachable"))
             g["pending"] = pend.get(str(g["id"])) if e else None
+            if "backups" in out:
+                g["backup"] = clone_json(bk["guests"].get(str(g["id"]), {}))
             ra = (e or {}).get("reboot_at")
             # the guest has rebooted when its uptime is shorter than the time since the flag was set
             g["rebootNeeded"] = bool(ra) and not (g["status"] == "running" and 0 < (g.get("uptime") or 0) < time.time() - ra)
             if not g["ips"] and e:
                 g["ips"] = [e["ip"]]
     return out
+
+
+# ---------------------------------------------------------------- backups (read-only, from Proxmox's backup task logs)
+# Reads the node's vzdump tasks and their logs (Sys.Audit, part of PVEAuditor). Never starts or changes a backup.
+
+_bk = {"at": 0.0, "busy": False, "data": None, "logs": {}}
+_bk_lock = threading.Lock()
+BK_EVERY = 300
+_RE_START = re.compile(r"Starting Backup of VM (\d+)")
+_RE_DONE = re.compile(r"Finished Backup of VM (\d+)")
+_RE_FAIL = re.compile(r"ERROR: Backup of VM (\d+) failed - (.*)")
+_RE_STORAGE = re.compile(r"--storage\s+(\S+)")
+
+
+def _task_log(cfg, node, upid):
+    hit = _bk["logs"].get(upid)
+    if hit is not None:
+        return hit
+    lines = pve_get(cfg, f"/nodes/{node}/tasks/{urllib.parse.quote(upid, safe='')}/log?limit=5000", timeout=10)
+    text = [str(x.get("t", "")) for x in lines or []]
+    _bk["logs"][upid] = text            # finished tasks never change, so this is cached for good
+    return text
+
+
+def _collect_backups(cfg, node):
+    tasks = pve_get(cfg, f"/nodes/{node}/tasks?typefilter=vzdump&limit=40&source=archive", timeout=10) or []
+    tasks = sorted((t for t in tasks if t.get("endtime")), key=lambda t: t["endtime"])   # oldest first
+    guests = {}
+    for t in tasks:
+        end = int(t["endtime"])
+        try:
+            log = _task_log(cfg, node, t["upid"])
+        except PveError:
+            continue
+        storage = next((m.group(1) for line in log[:5] for m in [_RE_STORAGE.search(line)] if m), "")
+        started = set()
+        for line in log:
+            m = _RE_START.search(line)
+            if m:
+                started.add(m.group(1))
+            m = _RE_DONE.search(line)
+            if m:
+                g = guests.setdefault(m.group(1), {})
+                g["last"], g["storage"] = end, storage
+                g.pop("fail", None)
+            m = _RE_FAIL.search(line)
+            if m:
+                guests.setdefault(m.group(1), {})["fail"] = {"at": end, "msg": m.group(2).strip()[:300]}
+        # a single-guest task that ended in error without the usual ERROR line
+        if t.get("status") not in ("OK", None) and t.get("id") and t["id"] in started and not any(_RE_DONE.search(l) for l in log):
+            guests.setdefault(t["id"], {}).setdefault("fail", {"at": end, "msg": str(t.get("status"))[:300]})
+    keep = {t["upid"] for t in tasks}
+    for u in list(_bk["logs"]):
+        if u not in keep:
+            del _bk["logs"][u]
+    return {"at": int(time.time()), "runs": len(tasks), "since": int(tasks[0]["endtime"]) if tasks else None,
+            "guests": guests}
+
+
+def _refresh_backups(cfg, node):
+    try:
+        data = _collect_backups(cfg, node)
+        with _bk_lock:
+            _bk["data"], _bk["err"] = data, None
+    except PveError as exc:
+        with _bk_lock:
+            _bk["err"] = str(exc)
+    finally:
+        with _bk_lock:
+            _bk["busy"], _bk["at"] = False, time.time()
 
 
 _missing_since = {}
@@ -731,7 +810,7 @@ def clone_json(obj):
 # ---------------------------------------------------------------- guests (updates over SSH)
 
 KNOWN_DIR = os.path.join(STATE, "known_hosts.d")
-GUEST_SCRIPT_V = 4  # newest version of the update script in guest.sh
+GUEST_SCRIPT_V = 5  # newest version of the update script in guest.sh
 PENDING = os.path.join(STATE, "pending.json")
 CHECK_EVERY = 6 * 3600
 
@@ -811,6 +890,40 @@ def reboot_guest(guest_id):
         raise ValueError(f"Reboot failed: {msg[-1] if msg else 'unknown error'}")
     with _px_lock:
         _px["at"] = 0
+
+
+def autoremove_guest(guest_id):
+    """Runs 'apt-get autoremove' (no --purge) on one guest. Only when the user presses Remove."""
+    gid = str(int(guest_id))
+    e = (load_config().get("guests") or {}).get(gid)
+    if not e:
+        raise ValueError("This machine is not set up from the dashboard")
+    if int(e.get("v", 1)) < 5:
+        raise ValueError("Update the machine's update script first (↻ Update script)")
+    with _job_lock:
+        if _job["running"]:
+            raise ValueError("An update is running. Try again when it is done.")
+    try:
+        p = subprocess.run(guest_cmd(gid, e["ip"], "autoremove"), capture_output=True, text=True, timeout=900)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"{e['ip']} did not finish in time") from None
+    if "@@BUSY" in p.stdout:
+        raise ValueError("The machine is busy with apt right now. Try again in a minute.")
+    if p.returncode != 0:
+        msg = (p.stderr or p.stdout).strip().splitlines()
+        raise ValueError(f"apt autoremove failed: {msg[-1] if msg else 'unknown error'}")
+    m = re.search(r"(\d+) to remove", p.stdout)
+    removed = int(m.group(1)) if m else 0
+    with _file_lock:
+        pend = read_json(PENDING, {})
+        if gid in pend:
+            pend[gid]["ar"] = 0
+            pend[gid]["arPk"] = []
+            write_json(PENDING, pend, 0o644)
+    threading.Thread(target=check_pending, kwargs={"only": {gid}}, daemon=True).start()
+    with _px_lock:
+        _px["at"] = 0
+    return removed
 
 
 def mark_reboot(guest_ids_needing, guest_ids_ok):
@@ -921,7 +1034,12 @@ def _check_one(item):
     m = re.search(r"@@PENDING (\d+) (\d+)", p.stdout)
     if not m:
         return gid, None
-    return gid, {"n": int(m.group(1)), "s": int(m.group(2)), "reboot": "@@REBOOT" in p.stdout, "at": int(time.time())}
+    r = {"n": int(m.group(1)), "s": int(m.group(2)), "reboot": "@@REBOOT" in p.stdout, "at": int(time.time())}
+    a = re.search(r"@@AUTOREMOVE (\d+)([^\n]*)", p.stdout)
+    if a:  # script v5+: packages "apt autoremove" would remove
+        r["ar"] = int(a.group(1))
+        r["arPk"] = [x for x in a.group(2).split() if re.fullmatch(r"[A-Za-z0-9.+:~_-]{1,100}", x)][:40]
+    return gid, r
 
 
 def check_pending(only=None):
@@ -1157,6 +1275,8 @@ def _run_update(plan):
             for gid in ok_ids:
                 pend[str(gid)] = {"n": 0, "s": 0, "reboot": gid in reboot_ids, "at": int(time.time())}
             write_json(PENDING, pend, 0o644)
+        # a fresh check right after the update finds packages that can now be autoremoved
+        threading.Thread(target=check_pending, kwargs={"only": {str(g) for g in ok_ids}}, daemon=True).start()
         threading.Thread(target=recheck_versions, daemon=True).start()
         with _px_lock:
             _px["at"] = 0
@@ -1387,6 +1507,11 @@ class Handler(SimpleHTTPRequestHandler):
                                            "needsResetup": True}, 409)
                     raise
                 return self._json({"ok": True})
+            if path == "/api/guests/autoremove":
+                gid = str(body.get("id", ""))
+                if not re.fullmatch(r"\d{1,9}", gid):
+                    return self._json({"error": "Invalid machine"}, 400)
+                return self._json({"ok": True, "removed": autoremove_guest(gid)})
             if path == "/api/guests/check":
                 threading.Thread(target=check_pending, daemon=True).start()
                 return self._json({"ok": True})

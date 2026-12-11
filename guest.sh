@@ -48,10 +48,10 @@ command -v apt-get >/dev/null || die "Only Debian/Ubuntu (apt) is supported"
 step "Update script"
 cat > "$SCRIPT" <<'EOS'
 #!/bin/sh
-# Called ONLY by the dashboard's locked SSH key. Knows five commands: hello, check, run, reboot and selfupdate.
+# Called ONLY by the dashboard's locked SSH key. Knows six commands: hello, check, run, autoremove, reboot and selfupdate.
 case "${SSH_ORIGINAL_COMMAND:-}" in
   hello)
-    echo "homelab-dashboard-update 4 $(hostname)" ;;
+    echo "homelab-dashboard-update 5 $(hostname)" ;;
   check)
     # Read-only: refreshes the package lists and COUNTS waiting updates. Installs nothing.
     exec 9>/run/homelab-dashboard-update.lock
@@ -59,6 +59,8 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     export DEBIAN_FRONTEND=noninteractive LC_ALL=C
     apt-get update -qq -o DPkg::Lock::Timeout=60 >/dev/null 2>&1 || true
     apt-get -s upgrade --with-new-pkgs 2>/dev/null | awk '/^Inst /{n++; if (tolower($0) ~ /security/) s++} END {printf "@@PENDING %d %d\n", n+0, s+0}'
+    # Also only a simulation: which packages "apt autoremove" WOULD remove (old kernels, unused libraries)
+    apt-get -s autoremove 2>/dev/null | awk '/^Remv /{n++; if (n <= 40) l = l " " $2} END {printf "@@AUTOREMOVE %d%s\n", n+0, l}'
     [ -f /var/run/reboot-required ] && echo "@@REBOOT"
     exit 0 ;;
   run)
@@ -71,6 +73,13 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     rc=$?
     [ -f /var/run/reboot-required ] && echo "@@REBOOT"
     exit $rc ;;
+  autoremove)
+    # Only when you press Remove in the dashboard. No --purge, so configuration files are kept.
+    exec 9>/run/homelab-dashboard-update.lock
+    flock -n 9 || { echo "@@BUSY"; exit 75; }
+    export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+    apt-get -y -q -o DPkg::Lock::Timeout=180 autoremove
+    exit $? ;;
   reboot)
     echo "@@REBOOTING"
     nohup setsid sh -c 'sleep 2; systemctl reboot || reboot' >/dev/null 2>&1 </dev/null &

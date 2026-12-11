@@ -56,7 +56,13 @@ Opens the built-in Proxmox web terminal (noVNC / xterm.js) for that exact guest.
 <td width="50%" valign="top">
 
 ### ⬆️ One-click updates
-See how many updates — and **security** updates — are waiting on each machine. Press **Update**, choose machines, watch the progress live.
+See how many updates — and **security** updates — are waiting on each machine. Press **Update**: only machines with updates waiting are ticked, so up-to-date machines are skipped. Watch the progress live.
+
+### 🛡 Backups at a glance
+Every machine shows when it was last backed up (Proxmox Backup Server or any other backup storage): green when fresh, red when a backup **failed** — hover to see Proxmox's own error message. The Proxmox heading sums it up: *🛡 11/12 backed up · 1 failed*.
+
+### 🧹 Clean up old packages
+When `apt autoremove` would free something (old kernels, unused libraries), the machine gets a **🧹 removable** chip. Click it, see exactly what goes, confirm. No logging in.
 
 ### 🔁 Reboot when needed
 If a kernel or libc update needs it, the machine gets a **Reboot** button. Nothing ever reboots on its own.
@@ -193,13 +199,14 @@ Each part of that `authorized_keys` line locks the key down:
 
 ### Everything the script can do (the complete list)
 
-The script reads the word the dashboard sent and accepts **only these five**. Anything else is answered with `Rejected`.
+The script reads the word the dashboard sent and accepts **only these six**. Anything else is answered with `Rejected`.
 
 | Command | What it does | Changes anything? |
 |---|---|---|
 | `hello` | Replies with the script version and hostname. Used for *Test and save*. | ❌ No |
-| `check` | Runs `apt-get update`, then **simulates** an upgrade (`apt-get -s upgrade`) and **counts** waiting packages and security updates. Also reports if a reboot is pending. | ❌ Installs nothing |
+| `check` | Runs `apt-get update`, then **simulates** an upgrade (`apt-get -s upgrade`) and **counts** waiting packages and security updates. Also simulates `apt-get -s autoremove` to list packages that are no longer needed, and reports if a reboot is pending. | ❌ Installs and removes nothing |
 | `run` | `apt-get update` + `apt-get upgrade --with-new-pkgs` (non-interactive). | ✅ Installs updates |
+| `autoremove` | `apt-get autoremove` (no `--purge`). Only sent when **you** press the 🧹 *removable* chip and confirm the list of packages. | ✅ Removes unused packages |
 | `reboot` | Reboots the machine. Only sent when **you** press *Reboot* and confirm. | ✅ Reboots |
 | `selfupdate vX.Y.Z` | Downloads `guest.sh` from **this GitHub repository at that exact release tag**, checks it, and replaces the script. | ✅ Replaces the script |
 
@@ -211,6 +218,12 @@ How `run` is made safe:
 - `apt-mark hold` is respected → packages you have pinned stay where they are.
 - A lock (`flock`) prevents two runs at once, and apt waits politely for other apt processes instead of failing.
 - It **never reboots on its own**. If `/var/run/reboot-required` exists you get a hint and a button.
+
+How `autoremove` is kept separate and safe:
+
+- It is **never** part of *Update*. It only runs when you press the 🧹 chip on a machine, after you have seen exactly which packages will go.
+- It only removes packages that apt itself marks as no longer needed (typically old kernels and libraries left over after updates). Packages you installed yourself are never touched.
+- **No `--purge`**, so configuration files are kept. The machine is not rebooted.
 
 How `selfupdate` is made safe:
 
@@ -456,9 +469,10 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 | **Viewing** | Open on your LAN (read-only: status and numbers). |
 | **Editing, updates, reboots** | Login required. Password hashed with PBKDF2. HttpOnly session cookie with `SameSite=Strict`, a required CSRF header on every change, and max 5 login attempts per minute. |
 | **Reaching guests** | Only guests **you** set up. The key is locked to one script (`command=`), one source IP (`from=`) and no extras (`restrict`). |
-| **What runs on guests** | 5 fixed commands. No shell, no arbitrary commands, no file transfer. |
+| **What runs on guests** | 6 fixed commands. No shell, no arbitrary commands, no file transfer. |
 | **Code on guests** | Script updates come only from GitHub at an exact release tag, never from the dashboard. |
 | **Package safety** | `upgrade` only: never removes packages, keeps your config files, respects holds, never reboots by itself. |
+| **Backups** | Read-only: the dashboard reads Proxmox's backup task logs with the same read-only token. It cannot start, change or delete a backup. |
 | **UPS** | SNMP GET only (read-only community). There is no SET in the code, so the dashboard cannot change or switch off the UPS. |
 | **The dashboard service** | Runs as its own system user `dashboard` without a login shell. |
 
@@ -505,6 +519,14 @@ Every 6 hours, after every update run, and when you press <i>Check for updates n
 <summary><b>What happens if a machine is off during an update?</b></summary>
 <br>
 Stopped machines are skipped, and a machine that can’t be reached fails with “could not connect (SSH)”. Either way, the others continue, and the summary tells you what happened.
+</details>
+
+<details>
+<summary><b>Where do the backup chips come from? Can the dashboard start backups?</b></summary>
+<br>
+They come from Proxmox's own backup jobs (<i>Datacenter → Backup</i>): the dashboard reads the logs of the last 40 backup runs with the read-only token, so it works with Proxmox Backup Server and any other backup storage. It cannot start backups — keep scheduling them in Proxmox. <b>Green</b> = backed up within 24 hours, <b>amber</b> = 1–3 days, <b>red</b> = older or failed, <b>grey</b> = no backup found.
+<br><br>
+<b>Tip:</b> if a container fails in <i>snapshot</i> mode (often because of NFS or other mounts inside the container), make a separate backup job for it with <b>Mode: Stop</b>.
 </details>
 
 <details>

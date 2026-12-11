@@ -229,6 +229,10 @@
   .prow .pid{font-family:var(--mono);font-size:12px;color:var(--dim);width:70px}
   .prow .why{margin-left:auto;font-size:12.5px;color:var(--muted)}
   .prow.no{opacity:.55}
+  label.prow{cursor:pointer} label.prow.no{cursor:default}
+  .prow .pchk{width:17px;height:17px;margin:0;flex:none;accent-color:var(--accent)}
+  .prow.off{opacity:.62}
+  .prow.off .why{color:var(--up)}
   .note{font-size:13px;color:var(--muted);line-height:1.6;padding:12px 14px;border-radius:12px;background:rgba(124,156,255,.06);border:1px solid rgba(124,156,255,.2)}
   .chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px}
   .chip{display:flex;align-items:center;gap:9px;padding:9px 11px;border-radius:11px;background:var(--panel);border:1px solid var(--line);font-size:13px;min-width:0}
@@ -322,6 +326,14 @@
   .pend{font-family:var(--mono);font-size:11px;font-weight:600;padding:3px 8px;border-radius:7px;background:rgba(124,156,255,.14);color:#c7d2fe}
   .pend.sec{background:rgba(248,113,113,.14);color:#fca5a5}
   .pend.ok{background:rgba(52,211,153,.1);color:var(--up);font-weight:500}
+  .pend.bk{background:rgba(148,163,184,.1);color:var(--muted);font-weight:500}
+  .pend.bk.ok{background:rgba(52,211,153,.08);color:#6ee7b7}
+  .pend.bk.warn{background:rgba(251,191,36,.12);color:var(--slow)}
+  .pend.bk.bad{background:rgba(248,113,113,.14);color:#fca5a5;font-weight:600}
+  .pend.bk.none{background:rgba(148,163,184,.08);color:var(--dim)}
+  #pxCnt .bkbad{color:#fca5a5}
+  button.pend.ar{border:1px solid rgba(248,113,113,.35);background:rgba(248,113,113,.1);color:#fca5a5;cursor:pointer;line-height:1.2}
+  button.pend.ar:hover{background:rgba(248,113,113,.2)}
   .ucount{display:none;min-width:22px;height:22px;padding:0 7px;border-radius:11px;background:linear-gradient(135deg,#5b7cfa,#8b5cf6);color:#fff;font-size:12px;font-weight:700;align-items:center;justify-content:center;font-family:var(--mono)}
   .ucount.show{display:inline-flex}
   .checkrow{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
@@ -953,7 +965,9 @@ function renderPx(){
   const n = px.node || {};
   $("#pxTitle").textContent = `Proxmox · ${n.name || "pve"}`;
   const running = px.guests.filter(g => g.status === "running").length;
-  $("#pxCnt").textContent = `${running}/${px.guests.length} running`;
+  const bs = bkSummary(px);
+  $("#pxCnt").innerHTML = `${running}/${px.guests.length} running${bs.text ? `<span class="${bs.bad ? "bkbad" : ""}">${esc(bs.text)}</span>` : ""}`;
+  $("#pxCnt").title = bs.title;
 
   // node-kortet
   let node = S.pxCards.get("node");
@@ -1006,7 +1020,7 @@ function renderPx(){
         <div class="meta"><div class="name">${esc(g.name)}${g.rebootNeeded ? `<span class="rb">⟳ reboot</span>` : ""}</div><div class="desc">${g.type === "lxc" ? "CT" : "VM"} ${g.id}${g.onboot ? " · autostart" : ""}</div>
           <div class="addr">${esc(ip || (run ? "IP unknown" : "—"))}</div></div>
         <span class="badge ${run ? "run" : "stop"}">${run ? "RUNNING" : "STOPPED"}</span></div>
-      ${pendChip(g, run)}
+      ${chipRow(g, run)}
       ${run ? `<div class="meters">${meter("CPU", cpuP, cpuP.toFixed(1) + "%")}${meter("RAM", memP, `${fmtBytes(g.mem)} / ${fmtBytes(g.maxmem)}`.replace(/ GB \/ /, " / ").replace(/ MB \/ (?=.*MB)/, " / "))}</div>` : ""}
       <div class="gacts">
         <button class="btn sm" data-console title="Open the Proxmox console (needs a Proxmox login in this browser)">
@@ -1020,6 +1034,7 @@ function renderPx(){
     c.el.querySelectorAll("[data-enroll]").forEach(b => b.onclick = () => openEnroll(g));
     const rb = c.el.querySelector("[data-reboot]"); if (rb) rb.onclick = () => rebootGuest(g);
     const sb = c.el.querySelector("[data-scripts]"); if (sb) sb.onclick = openScripts;
+    const arb = c.el.querySelector("[data-ar]"); if (arb) arb.onclick = () => autoremoveGuest(g);
     grid.appendChild(c.el);  // keeps the order
   });
   for (const [k, c] of S.pxCards) if (!seen.has(k)){ c.el.remove(); S.pxCards.delete(k); }
@@ -1029,11 +1044,60 @@ function renderPx(){
   footer();
 }
 
+function chipRow(g, run){
+  const html = pendChip(g, run) + bkChip(g);
+  return html ? `<div class="pendrow">${html}</div>` : "";
+}
+// Backups: read from Proxmox's own backup task logs (read-only)
+const BK_OK = 26 * 3600, BK_WARN = 72 * 3600;
+function bkState(g){
+  if (!S.px?.backups) return null;
+  const b = g.backup || {}, now = Date.now() / 1000;
+  if (b.fail && (!b.last || b.fail.at > b.last)) return "fail";
+  if (!b.last) return "none";
+  return now - b.last < BK_OK ? "ok" : now - b.last < BK_WARN ? "warn" : "old";
+}
+function bkChip(g){
+  const st = bkState(g); if (!st) return "";
+  const b = g.backup || {}, when = t => ago(t * 1000), to = b.storage ? ` to ${b.storage}` : "";
+  const since = S.px.backups.since ? fmtWhen(S.px.backups.since) : "";
+  if (st === "fail") return `<span class="pend bk bad" title="${esc(`Backup failed ${when(b.fail.at)}: ${b.fail.msg}` + (b.last ? `\nLast good backup ${when(b.last)}${to}` : "\nNo good backup found"))}">🛡 backup failed</span>`;
+  if (st === "none") return `<span class="pend bk none" title="${esc(`No backup found in the last ${S.px.backups.runs} backup runs${since ? ` (since ${since})` : ""}`)}">🛡 no backup</span>`;
+  const cls = st === "ok" ? "ok" : st === "warn" ? "warn" : "bad";
+  return `<span class="pend bk ${cls}" title="${esc(`Last backup ${fmtWhen(b.last)}${to}`)}">🛡 ${when(b.last)}</span>`;
+}
+function bkSummary(px){
+  if (!px.backups) return {text:"", title:""};
+  const gs = px.guests, ok = gs.filter(g => bkState(g) === "ok");
+  const bad = gs.filter(g => bkState(g) === "fail").map(g => g.name), none = gs.filter(g => bkState(g) === "none").map(g => g.name);
+  const old = gs.filter(g => ["warn","old"].includes(bkState(g))).map(g => g.name);
+  const title = [`${ok.length} of ${gs.length} machines backed up within 24 hours`, bad.length && `Failed: ${bad.join(", ")}`,
+    old.length && `Older than a day: ${old.join(", ")}`, none.length && `No backup: ${none.join(", ")}`].filter(Boolean).join("\n");
+  return {text:` · 🛡 ${ok.length}/${gs.length} backed up${bad.length ? ` · ${bad.length} failed` : ""}`, title, bad:bad.length};
+}
 function pendChip(g, run){
   if (!g.enrolled || !g.pending || !run) return "";
   const p = g.pending, when = `checked ${ago(p.at * 1000)}`;
-  if (!p.n) return `<div class="pendrow"><span class="pend ok" title="${when}">✓ up to date</span></div>`;
-  return `<div class="pendrow"><span class="pend" title="${when}">↑ ${p.n} ${p.n === 1 ? "update" : "updates"}</span>${p.s ? `<span class="pend sec" title="${when}">${p.s} security</span>` : ""}</div>`;
+  const ar = p.ar > 0 ? `<button class="pend ar" data-ar title="${p.ar} ${p.ar === 1 ? "package is" : "packages are"} no longer needed (old kernels, unused libraries). Click to see them and remove them.">🧹 ${p.ar} removable</button>` : "";
+  if (!p.n) return `<span class="pend ok" title="${when}">✓ up to date</span>${ar}`;
+  return `<span class="pend" title="${when}">↑ ${p.n} ${p.n === 1 ? "update" : "updates"}</span>${p.s ? `<span class="pend sec" title="${when}">${p.s} security</span>` : ""}${ar}`;
+}
+// "apt autoremove" - a separate, deliberate action. Shows exactly what will be removed first.
+function autoremoveGuest(g){
+  needAuth(async () => {
+    const p = g.pending || {}, n = p.ar || 0, list = (p.arPk || []).join(", ");
+    const ok = await confirmBox(`Remove ${n} unused ${n === 1 ? "package" : "packages"} on ${g.name}?`,
+      `These are no longer needed by anything on the machine (typically old kernels and libraries left over after updates): `
+      + `${list || "see apt autoremove"}${n > (p.arPk || []).length ? " …" : ""}. `
+      + `This runs "apt autoremove". Configuration files are kept, nothing else is changed, and the machine is not rebooted.`, "Remove");
+    if (!ok) return;
+    toast(`Removing unused packages on ${g.name}…`, {ms:4000});
+    try {
+      const r = await api("api/guests/autoremove", {method:"POST", body:{id:g.id}});
+      toast(`${g.name}: ${r.removed} ${r.removed === 1 ? "package" : "packages"} removed ✓`);
+      S.px = await api("api/proxmox").catch(() => S.px); renderPx();
+    } catch (x){ toast(x.message, {bad:true, ms:8000}); }
+  });
 }
 function checkedText(){
   if (S.px?.checking) return "checking all machines…";
@@ -1089,7 +1153,7 @@ function toast(msg, {bad = false, action = null, label = "", ms = 5000} = {}){
   setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 400); }, ms);
 }
 document.querySelectorAll("dialog [data-close]").forEach(b => b.onclick = () => b.closest("dialog").close());
-function confirmBox(title, text, yes = "Ja"){
+function confirmBox(title, text, yes = "Yes"){
   return new Promise(res => {
     const d = $("#dlgConfirm"); $("#cfTitle").textContent = title; $("#cfText").textContent = text; $("#cfYes").textContent = yes;
     d.onclose = () => res(d.returnValue === "yes"); d.returnValue = "no"; d.showModal();
@@ -1330,24 +1394,41 @@ function openUpdate(ids){
     if (!S.px?.configured || !S.px.guests){ toast("Proxmox is not connected yet. Run setup.sh in the dashboard container and choose 2.", {bad:true, ms:7000}); return; }
     const list = (ids.length ? S.px.guests.filter(g => ids.includes(g.id)) : S.px.guests).slice().sort((a,b) => a.id - b.id);
     const go = list.filter(g => !updatable(g));
+    // Only machines that actually have updates waiting are ticked. Machines known to be up to date are left out
+    // (tick them to include them anyway). Machines that have not been checked yet are ticked, to be safe.
+    const fresh = g => !!g.pending && g.pending.n === 0;
+    const pick = new Set(go.filter(g => ids.length || !fresh(g)).map(g => g.id));
     $("#drTitle").textContent = ids.length === 1 ? `Update ${list[0]?.name}` : "Update machines";
-    const n = go.length, word = n === 1 ? "machine" : "machines";
+    const skipped = go.filter(g => !pick.has(g.id)).length;
     $("#drBody").innerHTML = `
-      ${n ? `<div class="intro"><h4>You are about to update ${n} ${word}</h4>
+      ${go.length ? `<div class="intro"><h4 id="upHead"></h4>
         <p>The dashboard logs in to each machine with its own locked key and runs <code>apt update</code> and <code>apt upgrade</code>, one machine at a time. You can follow along live.</p>
         <ul><li>No packages are ever removed, and your configuration is kept</li>
           <li>Packages you have held (e.g. Docker in Immich) are left alone</li>
           <li>No machine is rebooted. You will be told if a reboot is recommended</li>
           <li>Only machines you have set up for updates. The Proxmox host and Windows are never touched</li></ul>
-        <div class="eta">Usually takes 1–3 minutes per machine. You can close this panel in the meantime.</div></div>`
+        ${skipped ? `<div class="eta">${skipped} ${skipped === 1 ? "machine is" : "machines are"} already up to date and left out. Tick ${skipped === 1 ? "it" : "them"} below to include ${skipped === 1 ? "it" : "them"} anyway.</div>` : `<div class="eta">Usually takes 1–3 minutes per machine. You can close this panel in the meantime.</div>`}</div>`
       : `<div class="note">None of the machines are set up for updates yet. Press <b>Set up updates</b> on a machine to get started. It only needs to be done once per machine.</div>`}
-      <div class="plan">${list.map(g => { const why = updatable(g); return `
-        <div class="prow ${why ? "no" : ""}"><span class="pid">${g.type === "lxc" ? "CT" : "VM"} ${g.id}</span><b>${esc(g.name)}</b>
-        <span class="why">${why ? esc(why) : "✓ will be updated" + (g.pending ? (g.pending.n ? ` · ${g.pending.n} waiting` : " · up to date") : "")}</span></div>`; }).join("")}</div>
+      <div class="plan">${list.map(g => { const why = updatable(g); const p = g.pending; return `
+        <label class="prow ${why ? "no" : ""} ${!why && !pick.has(g.id) ? "off" : ""}">
+          ${why ? `<span class="pchk"></span>` : `<input type="checkbox" class="pchk" data-gid="${g.id}" ${pick.has(g.id) ? "checked" : ""}>`}
+          <span class="pid">${g.type === "lxc" ? "CT" : "VM"} ${g.id}</span><b>${esc(g.name)}</b>
+          <span class="why">${why ? esc(why) : !p ? "not checked yet" : p.n ? `↑ ${p.n} waiting${p.s ? ` · ${p.s} security` : ""}` : "✓ up to date"}</span></label>`; }).join("")}</div>
       <div class="checkrow"><button class="btn sm" id="upCheck">↻ Check for updates now</button><span id="upChecked">${checkedText()}</span></div>
       <div class="dlg" style="padding:0"><div class="btns" style="margin:0">
         <button class="btn sm" id="upCancel">Cancel</button>
-        <button class="btn sm primary" id="upStart" ${n ? "" : "disabled"}>Update ${n} ${word}</button></div></div>`;
+        <button class="btn sm primary" id="upStart"></button></div></div>`;
+    const sync = () => {
+      const n = pick.size, word = n === 1 ? "machine" : "machines";
+      const b = $("#upStart"); b.disabled = !n; b.textContent = n ? `Update ${n} ${word}` : "Nothing to update";
+      const h = $("#upHead");
+      if (h) h.textContent = n ? `You are about to update ${n} ${word}` : "Everything is up to date 🎉";
+    };
+    $("#drBody").querySelectorAll("input.pchk").forEach(cb => cb.onchange = () => {
+      const id = +cb.dataset.gid; cb.checked ? pick.add(id) : pick.delete(id);
+      cb.closest(".prow").classList.toggle("off", !cb.checked); sync();
+    });
+    sync();
     $("#upCancel").onclick = closeDrawer;
     $("#upCheck").onclick = async () => {
       const b = $("#upCheck"); b.disabled = true; b.textContent = "Checking…";
@@ -1359,7 +1440,7 @@ function openUpdate(ids){
     };
     $("#upStart").onclick = async () => {
       try {
-        await api("api/update", {method:"POST", body:{ids: go.map(g => g.id)}});
+        await api("api/update", {method:"POST", body:{ids: go.filter(g => pick.has(g.id)).map(g => g.id)}});
         S.job.since = 0; S.job.lines = [];
         $("#drBody").innerHTML = ""; delete $("#drBody").dataset.job; checkJob(false);
       } catch (err){ toast(err.message, {bad:true, ms:7000}); }
