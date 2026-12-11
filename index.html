@@ -448,6 +448,7 @@
   <div class="field"><label for="sTitle">Title</label><input id="sTitle" maxlength="60"></div>
   <div class="field"><label for="sSub">Subtitle</label><input id="sSub" maxlength="120"></div>
   <div class="field"><label for="sRefresh">Check every … seconds</label><input id="sRefresh" inputmode="numeric"></div>
+  <div class="field"><label for="sPxPos">Proxmox machines</label><select id="sPxPos"><option value="top">Above your services</option><option value="bottom">Below your services</option></select></div>
   <div class="field"><label class="switch"><input type="checkbox" id="sAuto"> Update the dashboard automatically at night (from GitHub)</label></div>
   <div class="formerr" id="setErr"></div>
   <div class="btns"><button type="button" class="btn sm" data-close>Cancel</button><button class="btn sm primary">Save</button></div>
@@ -564,6 +565,7 @@ const SVG_DEL = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" str
 const SVG_GO = `<svg class="go" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg>`;
 
 function renderGroups(animate){
+  placePx();
   const cfg = S.cfg;
   document.title = cfg.title || "Homelab";
   $("#title").textContent = cfg.title || "Homelab";
@@ -715,9 +717,11 @@ function consoleUrl(g){
     ? `${base}/?console=lxc&xtermjs=1&vmid=${g.id}&vmname=${encodeURIComponent(g.name)}&node=${node}&cmd=`
     : `${base}/?console=kvm&novnc=1&vmid=${g.id}&vmname=${encodeURIComponent(g.name)}&node=${node}&resize=off&cmd=`;
 }
-function urlForIp(ip){
-  for (const g of S.cfg.groups) for (const it of g.items) if (it.url && it.host === ip) return it.url;
-  return null;
+// Proxmox machines above or below your own services (page settings)
+function placePx(){
+  const groups = $("#groups"), px = $("#pxSection");
+  if ((S.cfg.pxPos || "top") === "bottom"){ if (groups.nextElementSibling !== px) groups.after(px); }
+  else if (px.nextElementSibling !== groups) groups.before(px);
 }
 function meter(label, pct, text){
   return `<div class="meter"><div class="row"><span>${label}</span><b>${text}</b></div><div class="track"><i class="${pct > 85 ? "hot" : ""}" style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div></div>`;
@@ -779,7 +783,6 @@ function renderPx(){
     }
     const run = g.status === "running", ip = (g.ips || [])[0] || "";
     const cpuP = (g.cpu || 0) * 100, memP = g.maxmem ? g.mem / g.maxmem * 100 : 0;
-    const open = ip && urlForIp(ip);
     const why = updatable(g);
     const updBtn = !S.me.auth || isWin(g) ? ""
       : g.enrolled ? (run ? `<button class="btn sm" data-upd title="apt update + upgrade">Update</button>` : "")
@@ -801,7 +804,6 @@ function renderPx(){
       <div class="gacts">
         <button class="btn sm" data-console title="Open the Proxmox console">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 8 4 4-4 4M12 17h7"/></svg>Console</button>
-        ${open ? `<a class="btn sm" href="${esc(open)}" target="_blank" rel="noopener">Open ↗</a>` : ""}
         ${updBtn}${rbBtn}${scrBtn}${S.me.auth && g.enrolled && !oldScript ? `<button class="ibtn" data-enroll title="Update settings" style="width:34px;height:34px">⚙</button>` : ""}
         <span class="up">${run ? fmtUp(g.uptime) : ""}</span>
       </div>`;
@@ -1044,6 +1046,7 @@ $("#itemDel").onclick = () => { const {gi, ii} = editing; $("#dlgItem").close();
 /* ---------- page settings ---------- */
 $("#ebSettings").onclick = () => {
   F("sTitle").value = S.cfg.title || ""; F("sSub").value = S.cfg.subtitle || ""; F("sRefresh").value = S.cfg.refresh || 15;
+  F("sPxPos").value = S.cfg.pxPos === "bottom" ? "bottom" : "top";
   F("sAuto").checked = !!S.ver?.autoUpdate; F("sAuto").disabled = !S.ver?.repo;
   $("#setErr").classList.remove("show"); $("#dlgSettings").showModal();
 };
@@ -1055,7 +1058,7 @@ $("#setForm").onsubmit = async e => {
     try { await api("api/settings", {method:"POST", body:{autoUpdate:F("sAuto").checked}}); } catch (err){ toast(err.message, {bad:true}); }
     loadVersion();
   }
-  const ok = await commit(c => { c.title = F("sTitle").value.trim() || "Homelab"; c.subtitle = F("sSub").value.trim(); c.refresh = r; }, "Settings saved");
+  const ok = await commit(c => { c.title = F("sTitle").value.trim() || "Homelab"; c.subtitle = F("sSub").value.trim(); c.refresh = r; c.pxPos = F("sPxPos").value; }, "Settings saved");
   if (ok) $("#dlgSettings").close();
 };
 

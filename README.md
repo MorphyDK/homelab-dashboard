@@ -47,7 +47,7 @@
 TCP checks of every service with response time and history. Online counter, “checked 10 s ago”, and the page updates itself.
 
 ### 🖥️ Proxmox auto-discovery
-All containers and VMs appear by themselves through the Proxmox API: CPU, RAM, IP, uptime, running/stopped. Machines you delete disappear by themselves too.
+All containers and VMs appear by themselves through the Proxmox API: CPU, RAM, IP, uptime, running/stopped. Machines you delete disappear by themselves too. Your own services stay separate cards that you choose and arrange yourself.
 
 ### ⌨️ Console button
 Opens the built-in Proxmox web terminal (noVNC / xterm.js) for that exact guest.
@@ -380,6 +380,7 @@ Press **Edit** (top right). Now you can:
 - **+ Add** a card: name, address (e.g. `192.168.1.30:32400`), link, icon, group.
 - **Drag** cards around, or between groups.
 - Rename groups, change the page title and subtitle under **page settings**.
+- Choose whether the **Proxmox machines** are shown **above or below** your own services (page settings).
 - Turn **“Update the dashboard automatically at night (from GitHub)”** on or off.
 
 Press **Done**. Every save is validated, and the last versions are kept in `/var/lib/homelab-dashboard/backups/`.
@@ -526,9 +527,6 @@ Logs: `journalctl -u homelab-dashboard -f` inside the dashboard container.
 ## 📜 License
 
 [MIT](LICENSE) © MorphyDK
-## 🤝 Credits
-
-Built by [MorphyDK](https://github.com/MorphyDK) together with Claude by Anthropic.
 
 <div align="center">
 <br>

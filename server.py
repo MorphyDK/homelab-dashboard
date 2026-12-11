@@ -198,6 +198,7 @@ def validate_services(data):
         "subtitle": _text(data.get("subtitle"), "Subtitle", 120),
         "refresh": 15,
         "slowMs": 150,
+        "pxPos": "bottom" if data.get("pxPos") == "bottom" else "top",
         "groups": [],
     }
     try:
