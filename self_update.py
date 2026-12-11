@@ -8,6 +8,12 @@ Run as root by systemd:
 Safety net: the new version is checked before it is used, the old one is kept,
 and if the new one does not start correctly it is rolled back automatically.
 Your services, password and SSH key live in /var/lib and are never touched.
+
+Security: this runs as root, while /var/lib/homelab-dashboard belongs to the
+unprivileged "dashboard" user. So nothing in there is trusted:
+  * the GitHub repository comes from a root-owned file (TRUST), never from config.json
+  * the code backups live in a root-only folder (ROOT_STATE)
+  * files in the dashboard's folder are never opened through symlinks
 """
 import json
 import os
@@ -15,6 +21,7 @@ import pwd
 import py_compile
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -27,6 +34,10 @@ STATE = "/var/lib/homelab-dashboard"
 REQ = os.path.join(STATE, "update-request")
 STATUS = os.path.join(STATE, "update-status.json")
 CONFIG = os.path.join(STATE, "config.json")
+ROOT_STATE = "/var/lib/homelab-dashboard-update"      # root only (0700)
+TRUST = "/etc/homelab-dashboard/update-repo"          # root-owned: which GitHub repo to install code from
+DEFAULT_REPO = "MorphyDK/homelab-dashboard"
+REPO_RE = r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+"
 FILES = ["index.html", "server.py", "self_update.py", "VERSION", "guest.sh", "setup.sh"]
 UA = {"User-Agent": "homelab-dashboard", "Accept": "application/vnd.github+json"}
 
@@ -38,17 +49,79 @@ def vtuple(v):
 
 def status(state, message, **extra):
     data = {"state": state, "message": message, "at": int(time.time() * 1000), **extra}
-    tmp = STATUS + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False)
+    # mkstemp creates a brand-new file with a random name (O_EXCL), so a planted symlink can't redirect the write
+    fd, tmp = tempfile.mkstemp(prefix=".update-status-", dir=STATE)
     try:
-        pw = pwd.getpwnam("dashboard")
-        os.chown(tmp, pw.pw_uid, pw.pw_gid)
-    except KeyError:
-        pass
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, STATUS)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False)
+            try:
+                pw = pwd.getpwnam("dashboard")
+                os.fchown(fh.fileno(), pw.pw_uid, pw.pw_gid)
+            except KeyError:
+                pass
+            os.fchmod(fh.fileno(), 0o644)
+        os.replace(tmp, STATUS)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     print(f"[{state}] {message}", flush=True)
+
+
+def read_config():
+    """config.json is written by the dashboard user: read it, but never through a symlink."""
+    try:
+        fd = os.open(CONFIG, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return {}
+    try:
+        with os.fdopen(fd, encoding="utf-8") as fh:
+            if not os.path.isfile(CONFIG) or os.fstat(fh.fileno()).st_size > 1_000_000:
+                return {}
+            cfg = json.load(fh)
+            return cfg if isinstance(cfg, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def root_owned(path):
+    st = os.lstat(path)
+    return stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022
+
+
+def trusted_repo(cfg):
+    """Which GitHub repo code may be installed from. Only root can change it (setup.sh writes it).
+    Returns "" when updates from GitHub are turned off."""
+    try:
+        if not root_owned(TRUST):
+            return ""          # exists but is a link or not root's own file: trust nothing
+        with open(TRUST, encoding="utf-8") as fh:
+            val = fh.read().strip()
+        return val if re.fullmatch(REPO_RE, val) else ""
+    except FileNotFoundError:
+        pass
+    # First run after upgrading from an older version: remember the repo once, in the root-owned file.
+    val = cfg.get("github_repo")
+    val = val if isinstance(val, str) and re.fullmatch(REPO_RE, val) else (DEFAULT_REPO if val is None else "")
+    os.makedirs(os.path.dirname(TRUST), mode=0o755, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(TRUST))
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write((val or "-") + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, TRUST)
+    return val
+
+
+def backup_root():
+    """Root-only folder for the code backups. Refuses a symlink or a folder someone else owns."""
+    os.makedirs(ROOT_STATE, mode=0o700, exist_ok=True)
+    st = os.lstat(ROOT_STATE)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0:
+        raise RuntimeError(f"{ROOT_STATE} is not a root-owned folder - aborting")
+    os.chmod(ROOT_STATE, 0o700)
+    return ROOT_STATE
 
 
 def current_version():
@@ -73,21 +146,20 @@ def healthy(port, want, seconds=20):
 
 
 def main():
-    manual = os.path.exists(REQ)
+    manual = os.path.lexists(REQ)
     if manual:
         os.remove(REQ)
-    try:
-        with open(CONFIG, encoding="utf-8") as fh:
-            cfg = json.load(fh)
-    except (OSError, ValueError):
-        cfg = {}
+    cfg = read_config()
     if not manual and not cfg.get("auto_update", True):
         return 0
-    repo = cfg.get("github_repo") or ""
-    if not re.fullmatch(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+", repo):
-        status("error", "No valid GitHub repository is configured")
+    repo = trusted_repo(cfg)
+    if not repo:
+        status("error", "Updates from GitHub are turned off (run setup.sh to change the repository)")
         return 1
-    port = int(cfg.get("port") or 80)
+    try:
+        port = int(cfg.get("port") or 80)
+    except (TypeError, ValueError):
+        port = 80
     cur = current_version()
 
     status("running", "Asking GitHub for the latest version…")
@@ -104,8 +176,9 @@ def main():
 
     status("running", f"Downloading {tag}…", to=tag, frm=cur)
     work = tempfile.mkdtemp(prefix="hd-update-")
-    backup = os.path.join(STATE, "backups", f"app-{cur}")
     try:
+        broot = backup_root()
+        backup = os.path.join(broot, f"app-{re.sub(r'[^0-9A-Za-z.]', '', cur)}")
         archive = os.path.join(work, "release.tar.gz")
         req = urllib.request.Request(f"https://api.github.com/repos/{repo}/tarball/{tag}", headers=UA)
         with urllib.request.urlopen(req, timeout=60) as r, open(archive, "wb") as fh:
@@ -146,10 +219,22 @@ def main():
 
         subprocess.run(["systemctl", "restart", "homelab-dashboard"], check=False)
         if healthy(port, new_ver):
-            olds = sorted((d for d in os.listdir(os.path.join(STATE, "backups")) if d.startswith("app-")),
-                          key=lambda d: os.path.getmtime(os.path.join(STATE, "backups", d)))
+            olds = sorted((d for d in os.listdir(broot) if d.startswith("app-")),
+                          key=lambda d: os.path.getmtime(os.path.join(broot, d)))
             for d in olds[:-3]:
-                shutil.rmtree(os.path.join(STATE, "backups", d), ignore_errors=True)
+                shutil.rmtree(os.path.join(broot, d), ignore_errors=True)
+            # Old versions kept their code backups in the dashboard's own folder: remove them safely.
+            try:
+                dfd = os.open(os.path.join(STATE, "backups"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            except OSError:
+                dfd = None
+            if dfd is not None:
+                try:
+                    for d in os.listdir(dfd):
+                        if d.startswith("app-"):
+                            shutil.rmtree(d, dir_fd=dfd, ignore_errors=True)
+                finally:
+                    os.close(dfd)
             status("done", f"Updated from {cur} to {new_ver}", to=new_ver, frm=cur)
             return 0
 

@@ -765,7 +765,7 @@ def proxmox():
             _px["ips_busy"] = True
             threading.Thread(target=_refresh_ips, args=(cfg, data["node"]["name"], data["guests"]), daemon=True).start()
     out = {"configured": True, "error": err, "pveWeb": cfg["pve_url"].rstrip("/"), "guestScriptV": GUEST_SCRIPT_V,
-           "repo": cfg.get("github_repo") or "", "checking": _checking["busy"], "checkedAt": int(_checking["at"] * 1000)}
+           "repo": update_repo(cfg), "checking": _checking["busy"], "checkedAt": int(_checking["at"] * 1000)}
     if data and not err:
         _cleanup_missing(cfg, {str(g["id"]) for g in data["guests"]})
         cfg = load_config()
@@ -1103,12 +1103,25 @@ def mark_reboot(guest_ids_needing, guest_ids_ok):
         write_json(CONFIG, cfg, 0o600)
 
 
+UPDATE_TRUST = "/etc/homelab-dashboard/update-repo"   # root-owned, written by setup.sh / self_update.py
+
+
+def update_repo(cfg=None):
+    """The GitHub repo code is installed from. The root-owned file wins over config.json."""
+    try:
+        with open(UPDATE_TRUST, encoding="utf-8") as fh:
+            val = fh.read().strip()
+        return val if re.fullmatch(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+", val) else ""
+    except OSError:
+        return (cfg if cfg is not None else load_config()).get("github_repo") or ""
+
+
 def guest_script(local_ip):
     with open(os.path.join(APP_DIR, "guest.sh"), encoding="utf-8") as fh:
         script = fh.read()
     with open(KEY + ".pub", encoding="utf-8") as fh:
         pub = fh.read().strip()
-    repo = load_config().get("github_repo") or ""
+    repo = update_repo()
     if not re.fullmatch(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+", repo):
         repo = ""
     return (script.replace("__PUBKEY__", pub).replace("__FROM__", local_ip)
@@ -1479,7 +1492,7 @@ def _fetch_latest(repo):
 
 def version_info(force=False):
     cfg = load_config()
-    repo = cfg.get("github_repo") or ""
+    repo = update_repo(cfg)
     with _gh_lock:
         if repo and not _gh["busy"] and (force or time.time() - _gh["at"] > 3600):
             _gh["busy"] = True
@@ -2693,7 +2706,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": True})
             if path == "/api/selfupdate":
                 cfg = load_config()
-                if not cfg.get("github_repo"):
+                if not update_repo(cfg):
                     return self._json({"error": "No GitHub repository is configured"}, 400)
                 with open(UPDATE_REQ, "w") as fh:
                     fh.write("manual\n")

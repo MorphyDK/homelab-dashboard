@@ -472,8 +472,8 @@ When a new release is published here, the dashboard shows **“New version avail
 
 What happens:
 
-1. The release is downloaded from this repository. The release tag must match the `VERSION` file.
-2. The current version is backed up.
+1. The release is downloaded from the repository chosen when you installed it (stored in a root-owned file, so the web page can never change it). The release tag must match the `VERSION` file.
+2. The current version is backed up to a root-only folder.
 3. The new files are installed and the service restarted.
 4. A health check runs. **If it fails, the old version is put back automatically.**
 
@@ -502,6 +502,9 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 | **Synology** | SNMP GET/GETNEXT only (reading). The dashboard cannot change anything on the NAS. |
 | **UPS** | SNMP GET only (read-only community). There is no SET in the code, so the dashboard cannot change or switch off the UPS. |
 | **The dashboard service** | Runs as its own system user `dashboard` without a login shell. |
+| **Self-update** | Runs as root, so it trusts nothing the web process can write: the GitHub repository comes from a root-owned file (`/etc/homelab-dashboard/update-repo`), code backups live in a root-only folder, and no symlinks are followed. The release tag must match `VERSION`. |
+| **Releases** | Not signed: whoever controls the GitHub account controls what gets installed. Protect it with **two-factor authentication**, or turn off automatic updates and update by hand. |
+| **Network** | Plain HTTP, no HTTPS yet. Fine on your own LAN, but your password crosses the network unencrypted. |
 
 > [!CAUTION]
 > **Worst case, honestly:** if someone took over the dashboard container, they could *read* status from Proxmox, and *run apt upgrade or reboot* on the guests you set up. They could **not** get a shell on a guest, install their own code, change Proxmox, or touch the host.

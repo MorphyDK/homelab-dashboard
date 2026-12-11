@@ -38,7 +38,7 @@ do_install(){
   for f in "${FILES[@]}"; do [[ -f "$SRC/$f" ]] || { err "Missing $f next to setup.sh"; return 1; }; done
 
   local defport defrepo
-  defport="$(port)"; defrepo="$(cfg github_repo)"; installed || defrepo="MorphyDK/homelab-dashboard"
+  defport="$(port)"; defrepo="$(cat /etc/homelab-dashboard/update-repo 2>/dev/null || cfg github_repo)"; installed || defrepo="MorphyDK/homelab-dashboard"
   PORT="$(ask "Port" "$defport")"
   [[ "$PORT" =~ ^[0-9]+$ ]] || { err "Invalid port"; return 1; }
   echo -e "   ${D}GitHub repository for dashboard updates. Type - to turn it off.${N}"
@@ -79,6 +79,12 @@ do_install(){
   fi
   chown dashboard:dashboard "$STATE/id_ed25519" "$STATE/id_ed25519.pub"; chmod 600 "$STATE/id_ed25519"
   python3 "$APP/server.py" --init-config --port-cfg "$PORT" --github-repo "$REPO" >/dev/null
+  # Which repo code may be installed from: root-owned, so the web process can never change it.
+  [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || REPO="-"
+  install -d -m 0755 -o root -g root /etc/homelab-dashboard
+  printf '%s\n' "$REPO" > /etc/homelab-dashboard/update-repo.new && chmod 0644 /etc/homelab-dashboard/update-repo.new \
+    && mv -f /etc/homelab-dashboard/update-repo.new /etc/homelab-dashboard/update-repo
+  install -d -m 0700 -o root -g root /var/lib/homelab-dashboard-update
   ok "key and configuration ready"
 
   step "Systemd"
