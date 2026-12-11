@@ -141,11 +141,11 @@
   .grow{flex:1}
   .dot{width:9px;height:9px;border-radius:50%;background:var(--unknown);position:relative;flex:none}
   .dot::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid currentColor;opacity:0}
-  .st-up .dot{background:var(--up);color:var(--up);box-shadow:0 0 12px var(--up)}
-  .st-up .dot::after{animation:ping 2.4s cubic-bezier(0,0,.2,1) infinite}
+  .st-up .dot{background:var(--up);color:var(--up);box-shadow:0 0 8px rgba(52,211,153,.55)}
   .st-slow .dot{background:var(--slow);color:var(--slow);box-shadow:0 0 12px var(--slow)}
   .st-down .dot{background:var(--down);color:var(--down);box-shadow:0 0 12px var(--down)}
-  .st-down .dot::after{animation:ping 1.2s cubic-bezier(0,0,.2,1) infinite}
+  .st-down .dot{animation:downGlow 2.6s ease-in-out infinite}
+  @keyframes downGlow{50%{box-shadow:0 0 3px var(--down);opacity:.75}}
   @keyframes ping{0%{transform:scale(.6);opacity:.8}100%{transform:scale(2);opacity:0}}
   .state{font-weight:600;letter-spacing:.04em}
   .st-up .state{color:var(--up)} .st-slow .state{color:var(--slow)} .st-down .state{color:var(--down)}
