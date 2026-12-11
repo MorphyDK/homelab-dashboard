@@ -2546,16 +2546,23 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path, q = self._path()
         try:
+            if path.startswith("/api/"):
+                cfg = load_config()
+                locked = bool(cfg.get("private")) and not self._authed()
+                if path == "/api/me":
+                    return self._json({"auth": self._authed(), "hasPassword": bool(cfg.get("password_hash")),
+                                       "pve": pve_ready(cfg) if not locked else False, "private": bool(cfg.get("private")),
+                                       "title": "" if not locked else (load_services().get("title") or "Homelab")})
+                if path == "/api/version" and locked:
+                    return self._json({"current": version()})   # the self-updater's health check needs this
+                if locked:
+                    return self._json({"error": "You need to log in to view this dashboard", "private": True}, 401)
             if path == "/api/status":
                 return self._json(status())
             if path == "/api/services":
                 return self._json(_public_services(load_services(), self._authed()))
             if path == "/api/proxmox":
                 return self._json(proxmox())
-            if path == "/api/me":
-                cfg = load_config()
-                return self._json({"auth": self._authed(), "hasPassword": bool(cfg.get("password_hash")),
-                                   "pve": pve_ready(cfg)})
             if path == "/api/version":
                 return self._json(version_info(force=q.get("check") == "1"))
             if path == "/api/update":
@@ -2716,6 +2723,10 @@ class Handler(SimpleHTTPRequestHandler):
                     cfg = load_config()
                     if "autoUpdate" in body:
                         cfg["auto_update"] = bool(body["autoUpdate"])
+                    if "private" in body:
+                        if body["private"] and not cfg.get("password_hash"):
+                            return self._json({"error": "Set a password first (run setup.sh)"}, 400)
+                        cfg["private"] = bool(body["private"])
                     write_json(CONFIG, cfg, 0o600)
                 return self._json({"ok": True})
         except ValueError as exc:

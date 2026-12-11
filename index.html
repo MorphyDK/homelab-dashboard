@@ -201,6 +201,20 @@
   dialog[open]{animation:pop .25s cubic-bezier(.2,.8,.2,1)}
   @keyframes pop{from{opacity:0;transform:translateY(10px) scale(.97)}}
   .dlg{padding:24px}
+  /* private mode: lock screen */
+  #lock{display:none} body.locked #lock{display:grid}
+  body.locked .wrap{display:none}
+  #lock{position:fixed;inset:0;place-items:center;padding:20px;z-index:5}
+  .lockcard{width:min(400px,100%);padding:34px 30px 28px;border-radius:22px;text-align:center;background:rgba(17,20,32,.72);
+    border:1px solid var(--line-2);backdrop-filter:blur(18px);box-shadow:0 30px 80px -20px rgba(0,0,0,.6)}
+  .lockcard img{width:64px;height:64px;border-radius:16px;margin-bottom:14px}
+  .lockcard h1{font-size:24px;margin:0 0 6px;letter-spacing:-.01em}
+  .lockcard p{color:var(--muted);margin:0 0 22px;font-size:14px;line-height:1.5}
+  .lockcard input{width:100%;height:46px;margin-bottom:12px;text-align:center;border-radius:12px;border:1px solid var(--line-2);background:rgba(255,255,255,.05);color:var(--text);font:inherit;font-size:15px;outline:none}
+  .lockcard input:focus{border-color:rgba(124,156,255,.7);box-shadow:0 0 0 3px rgba(124,156,255,.15)}
+  .lockcard .btn{height:46px}
+  .lockcard .btn{width:100%;justify-content:center}
+  .lockcard .formerr{margin-bottom:10px}
   .dlg h3{margin:0 0 6px;font-size:20px}
   .dlg .lead{margin:0 0 20px;color:var(--muted);font-size:14px;line-height:1.5}
   .field{margin-bottom:14px}
@@ -507,6 +521,14 @@
 <body>
 <div class="bg"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="grid"></div></div>
 
+<div id="lock"><form class="lockcard" id="lockForm">
+  <img src="icon-192.png" alt="">
+  <h1 id="lockTitle">Homelab</h1>
+  <p>🔒 This dashboard is private.<br>Log in to see it.</p>
+  <input id="lockPw" type="password" autocomplete="current-password" placeholder="Password" required>
+  <div class="formerr" id="lockErr"></div>
+  <button class="btn primary">Log in</button>
+</form></div>
 <div class="wrap">
   <header>
     <div>
@@ -616,6 +638,8 @@
     <div class="hint">Green within this time, amber up to three times as long, red after that.</div></div>
   <div class="field"><label for="sWidth">Page width</label><select id="sWidth"><option value="normal">Normal</option><option value="wide">Wide</option><option value="full">Full screen width</option></select>
     <div class="hint">Move the Proxmox section like any other section: unlock with Edit and use ↑ ↓.</div></div>
+  <div class="field"><label class="switch"><input type="checkbox" id="sPrivate"> Require login to view the page</label>
+    <div class="hint">Off: anyone on your network can look (only you can change things). On: everyone sees a login box first.</div></div>
   <div class="field"><label class="switch"><input type="checkbox" id="sAuto"> Update the dashboard automatically at night (from GitHub)</label></div>
   <div class="formerr" id="setErr"></div>
   <div class="btns"><button type="button" class="btn sm" data-close>Cancel</button><button class="btn sm primary">Save</button></div>
@@ -974,7 +998,8 @@ function applySyn(record){
 
 /* ---------- status ---------- */
 async function poll(){
-  const tasks = [api("api/status").then(d => { S.results = d.results || {}; S.ups = d.ups || {}; return true; }).catch(() => false)];
+  const tasks = [api("api/status").then(d => { S.results = d.results || {}; S.ups = d.ups || {}; return true; })
+    .catch(e => { if (e.status === 401) location.reload(); return false; })];
   if (!IS_FILE) tasks.push(api("api/proxmox").then(d => { S.px = d; renderPx(); }).catch(() => {}));
   const [ok] = await Promise.all(tasks);
   if (!ok){
@@ -1409,6 +1434,7 @@ let afterLogin = null;
 function needAuth(fn){
   if (S.me.auth) return fn();
   if (!S.me.hasPassword){ toast("No password has been set. Run setup.sh in the dashboard container.", {bad:true, ms:8000}); return; }
+  $("#dlgLogin .lead").innerHTML = S.me.private ? "Log in to edit and run updates." : "Log in to edit and run updates.<br>Anyone on your home network can view the page without logging in.";
   afterLogin = fn; $("#loginErr").classList.remove("show"); $("#lpw").value = ""; $("#dlgLogin").showModal(); $("#lpw").focus();
 }
 $("#loginForm").onsubmit = async e => {
@@ -1423,6 +1449,7 @@ $("#btnAuth").onclick = async () => {
   if (!S.me.auth) return needAuth(() => {});
   await api("api/logout", {method:"POST", body:{}}).catch(() => {});
   if (S.editing) setEditing(false);
+  if (S.me.private) return location.reload();
   await loadMe(); toast("You are logged out");
 };
 async function loadMe(){
@@ -1619,6 +1646,7 @@ $("#ebSettings").onclick = () => {
   F("sTitle").value = S.cfg.title || ""; F("sSub").value = S.cfg.subtitle || ""; F("sRefresh").value = S.cfg.refresh || 15;
   F("sWidth").value = ["normal","wide","full"].includes(S.cfg.width) ? S.cfg.width : "wide";
   F("sBk").value = String(bkFreshH());
+  F("sPrivate").checked = !!S.me.private;
   F("sAuto").checked = !!S.ver?.autoUpdate; F("sAuto").disabled = !S.ver?.repo;
   $("#setErr").classList.remove("show"); $("#dlgSettings").showModal();
 };
@@ -1629,6 +1657,11 @@ $("#setForm").onsubmit = async e => {
   if (S.ver && F("sAuto").checked !== S.ver.autoUpdate){
     try { await api("api/settings", {method:"POST", body:{autoUpdate:F("sAuto").checked}}); } catch (err){ toast(err.message, {bad:true}); }
     loadVersion();
+  }
+  if (F("sPrivate").checked !== !!S.me.private){
+    try { await api("api/settings", {method:"POST", body:{private:F("sPrivate").checked}}); S.me.private = F("sPrivate").checked;
+          toast(S.me.private ? "The page now needs a login to view" : "Anyone on your network can view the page again"); }
+    catch (err){ toast(err.message, {bad:true}); }
   }
   const ok = await commit(c => { c.title = F("sTitle").value.trim() || "Homelab"; c.subtitle = F("sSub").value.trim(); c.refresh = r; c.width = F("sWidth").value; c.bkFresh = +F("sBk").value; }, "Settings saved");
   if (ok && S.px) renderPx();
@@ -2015,6 +2048,20 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) poll
 
 /* ================================================================ start */
 (async () => {
+  if (!IS_FILE){
+    try { S.me = await api("api/me"); } catch {}
+    if (S.me.private && !S.me.auth){
+      document.body.classList.add("locked");
+      $("#lockTitle").textContent = S.me.title || "Homelab"; document.title = S.me.title || "Homelab";
+      $("#lockForm").onsubmit = async e => {
+        e.preventDefault();
+        try { await api("api/login", {method:"POST", body:{password:$("#lockPw").value}}); location.reload(); }
+        catch (err){ const el = $("#lockErr"); el.textContent = err.message; el.classList.add("show"); $("#lockPw").select(); }
+      };
+      $("#lockPw").focus();
+      return;
+    }
+  }
   try { S.cfg = await api("api/services"); }
   catch { S.cfg = IS_FILE ? clone(FALLBACK) : {title:"Homelab", groups:[], refresh:15}; if (!IS_FILE) banner("err", "Cannot load the services from the server."); }
   if (S.cfg._recovered) banner("warn", `Your service list was damaged, so the latest backup is shown (${esc(S.cfg._recovered)}). Save any change to make it permanent.`);

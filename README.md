@@ -83,7 +83,7 @@ Battery, runtime, load and input voltage straight from your UPS network card (SN
 Add it to your iPhone or Android home screen and it opens full screen with its own icon, like a real app.
 
 ### ✏️ Arrange it your way
-Unlock with Edit, drag cards, move whole sections (Proxmox too) and lock again. Works on your phone too. Every save is validated and backed up.
+Unlock with Edit, drag cards, move whole sections (Proxmox too) and lock again. Works on your phone too. Every save is validated and backed up. Want it private? One switch makes everyone log in before they can even look.
 
 ### 🚀 Self-updating
 The dashboard updates itself from GitHub releases at night, with automatic rollback if anything fails.
@@ -492,7 +492,7 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 |---|---|
 | **Proxmox host** | Nothing installed. Read-only API token (`PVEAuditor`, privilege separation). |
 | **Proxmox certificate** | Fingerprint pinned at setup. On mismatch the token is never sent. |
-| **Viewing** | Open on your LAN (read-only: status and numbers). |
+| **Viewing** | Open on your LAN by default (read-only: status and numbers). Turn on **Page settings → Require login to view the page** and visitors only see a login box. |
 | **Editing, updates, reboots** | Login required. Password hashed with PBKDF2. HttpOnly session cookie with `SameSite=Strict`, a required CSRF header on every change, and max 5 login attempts per minute. |
 | **Reaching guests** | Only guests **you** set up. The key is locked to one script (`command=`), one source IP (`from=`) and no extras (`restrict`). |
 | **What runs on guests** | 6 fixed commands. No shell, no arbitrary commands, no file transfer. |
