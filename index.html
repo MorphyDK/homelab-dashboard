@@ -333,6 +333,34 @@
   .pend{font-family:var(--mono);font-size:11px;font-weight:600;padding:3px 8px;border-radius:7px;background:rgba(124,156,255,.14);color:#c7d2fe}
   .pend.sec{background:rgba(248,113,113,.14);color:#fca5a5}
   .pend.ok{background:rgba(52,211,153,.1);color:var(--up);font-weight:500}
+  .card.node.full{grid-column:1/-1}
+  .nwrap{display:flex;flex-direction:column;gap:14px}
+  .nmain{display:flex;flex-direction:column;gap:14px;min-width:0}
+  .nwrap.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px 34px;align-items:start}
+  .nwrap.two .nstore{border-left:1px solid var(--line);padding-left:30px}
+  .nstore{display:flex;flex-direction:column;gap:9px;min-width:0}
+  .nlab{font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-top:4px}
+  .nstg{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px 22px}
+  .nst{display:flex;align-items:center;gap:11px;min-width:0}
+  .ni{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:rgba(124,156,255,.1);color:#a5b4fc}
+  .ni svg{width:18px;height:18px}
+  .nst.warn .ni{background:rgba(251,191,36,.12);color:var(--slow)} .nst.bad .ni{background:rgba(248,113,113,.14);color:var(--down)}
+  .nsb{flex:1;min-width:0}
+  .nsh{display:flex;align-items:baseline;gap:8px;margin-bottom:6px;font-size:13px}
+  .nsh b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .nsh span{color:var(--dim);font-family:var(--mono);font-size:11.5px;white-space:nowrap}
+  .nsh em{margin-left:auto;font-style:normal;font-family:var(--mono);font-weight:600;font-size:12.5px}
+  .nst.warn .nsh em{color:var(--slow)} .nst.bad .nsh em{color:var(--down)}
+  .nst .stbar{height:6px}
+  .nst.warn .stbar i{background:linear-gradient(90deg,#d97706,#fbbf24)} .nst.bad .stbar i{background:linear-gradient(90deg,#dc2626,#f87171)}
+  .ndg{display:grid;grid-template-columns:1fr;gap:8px}
+  .ndk{display:flex;align-items:center;gap:10px;min-width:0;font-size:13px}
+  .ndk.ok .ni{background:rgba(52,211,153,.1);color:var(--up)} .ndk.bad .ni{background:rgba(248,113,113,.14);color:var(--down)}
+  .ndn{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .nds{color:var(--dim);font-family:var(--mono);font-size:11.5px;white-space:nowrap}
+  .ndk .dkh{margin-left:auto}
+  .pend.warn{background:rgba(251,191,36,.13);color:var(--slow)}
+  @media (max-width:1100px){ .nwrap.two{grid-template-columns:1fr} .nwrap.two .nstore{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:14px} }
+  @media (max-width:900px){ .nds{display:none} }
   .stgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px;margin-top:14px}
   .stgrid:empty{display:none}
   .sthead{grid-column:1/-1;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:10px 0 -2px 2px}
@@ -1004,7 +1032,7 @@ function renderPx(){
   $("#pxCnt").innerHTML = `${running}/${px.guests.length} running${bs.text ? `<span class="${bs.bad ? "bkbad" : ""}">${esc(bs.text)}</span>` : ""}`
     + (ss.text ? `<span class="${ss.bad ? "bkbad" : ""}">${esc(ss.text)}</span>` : "");
   $("#pxCnt").title = [bs.title, ss.title].filter(Boolean).join("\n");
-  renderStore(px);
+  $("#pxStore").innerHTML = "";
 
   // node-kortet
   let node = S.pxCards.get("node");
@@ -1017,7 +1045,8 @@ function renderPx(){
   const ver = (n.pveversion || "").replace(/^pve-manager\//, "PVE ").split("/")[0];
   node.el.dataset.text = `${n.name} proxmox node`;
   const nodeIco = node.el.querySelector(".top > .ico");
-  node.el.innerHTML = `
+  const store = nodeStore(px);
+  node.el.innerHTML = `<div class="nwrap ${store ? "two" : ""}"><div class="nmain">
     <div class="top">${iconHTML("proxmox", "P")}<div class="meta"><div class="name">${esc(n.name || "pve")}</div>
       <div class="desc">${esc(ver)} · ${esc(n.model || "")}</div></div>${SVG_GO}</div>
     ${hostChips(px)}
@@ -1027,7 +1056,9 @@ function renderPx(){
       <div class="bs"><div class="k">Load</div><div class="v">${esc((n.loadavg || [])[0] ?? "–")}</div><div class="t">${esc((n.loadavg || []).slice(1).join(" · "))}</div></div>
       <div class="bs"><div class="k">Uptime</div><div class="v">${fmtUp(n.uptime) || "–"}</div><div class="t">${running} guests running</div></div>
     </div>
-    <div class="meters">${meter("CPU", cpu, "")}${meter("RAM", memPct, "")}</div>`;
+    <div class="meters">${meter("CPU", cpu, "")}${meter("RAM", memPct, "")}</div></div>
+    ${store}</div>`;
+  node.el.classList.toggle("full", !!store);
   if (nodeIco) node.el.querySelector(".top > .ico").replaceWith(nodeIco);
 
   const order = [...px.guests].sort((a,b) => (a.status === "running" ? 0 : 1) - (b.status === "running" ? 0 : 1) || a.id - b.id);
@@ -1086,9 +1117,10 @@ function renderPx(){
 function hostChips(px){
   const a = px.apt; if (!a) return "";
   const list = a.pk.join(", ") + (a.n > a.pk.length ? " …" : "");
-  if (!a.n) return `<div class="pendrow"><span class="pend ok" title="No updates waiting for the Proxmox host">✓ host up to date</span></div>`;
+  const rb = a.reboot ? `<span class="pend warn" title="${esc(`Running kernel ${a.kernelRun}, installed ${a.kernelNew}. Reboot the host in Proxmox when it suits you to start using the new kernel.`)}">⟳ reboot to use new kernel</span>` : "";
+  if (!a.n) return `<div class="pendrow"><span class="pend ok" title="No updates waiting for the Proxmox host">✓ host up to date</span>${rb}</div>`;
   return `<div class="pendrow"><span class="pend" title="${esc(`Waiting on the Proxmox host: ${list}\nUpdate the host in Proxmox: ${px.node?.name || "pve"} → Updates. The dashboard never touches the host.`)}">↑ ${a.n} host ${a.n === 1 ? "update" : "updates"}</span>`
-    + (a.kernel ? `<span class="pend sec" title="A new Proxmox kernel is waiting. It is used after the host is rebooted.">new kernel</span>` : "") + `</div>`;
+    + (a.kernel && !a.reboot ? `<span class="pend sec" title="A new Proxmox kernel is waiting to be installed. It is used after the host is rebooted.">new kernel waiting</span>` : "") + rb + `</div>`;
 }
 // Storage and disk health (read-only)
 const stLevel = pct => pct >= 95 ? "bad" : pct >= 85 ? "warn" : "ok";
@@ -1101,20 +1133,35 @@ function storeSummary(px){
   return {text: parts.length ? " · " + parts.join(" · ") : "", title: tips.join("\n"),
           bad: sick.length || full.some(st => st.used / st.total * 100 >= 95)};
 }
-function renderStore(px){
-  const box = $("#pxStore"), sts = px.storage || [], ds = px.disks || [];
-  if (!sts.length && !ds.length){ box.innerHTML = ""; return; }
-  const tiles = sts.map(st => {
+// Small drive icons (inline SVG, no downloads)
+const ICO = {
+  drive: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 14h18"/><circle cx="17" cy="16.5" r=".9" fill="currentColor"/><path d="M6.5 16.5h5"/></svg>`,
+  net: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="3.5" width="18" height="7" rx="2"/><rect x="3" y="13.5" width="18" height="7" rx="2"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/></svg>`,
+  backup: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8 7.5 9.5 4.3-1.5 7.5-4.9 7.5-9.5V6z"/><path d="m8.8 12 2.2 2.2 4.4-4.4"/></svg>`,
+  nvme: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="2.5" y="8" width="19" height="8" rx="1.5"/><path d="M6 8v8M9.5 11h3v2h-3zM15 11h3v2h-3zM21.5 11h1"/></svg>`,
+  ssd: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M8 7h8M8 17h3"/><circle cx="16" cy="17" r=".9" fill="currentColor"/></svg>`,
+  hdd: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="3" width="16" height="18" rx="2.5"/><circle cx="12" cy="11" r="4.5"/><circle cx="12" cy="11" r=".9" fill="currentColor"/><path d="M8 18h3"/></svg>`,
+};
+const stIcon = t => /^(pbs)$/.test(t) ? "backup" : /^(nfs|cifs|smb|glusterfs|cephfs|rbd|iscsi|iscsidirect)$/.test(t) ? "net" : "drive";
+const diskIcon = d => /nvme/i.test(d.type || d.dev) ? "nvme" : /ssd/i.test(d.type) ? "ssd" : /hdd|sata|sas/i.test(d.type) ? "hdd" : "ssd";
+// Storage and disks live inside the pve card
+function nodeStore(px){
+  const sts = px.storage || [], ds = px.disks || [];
+  if (!sts.length && !ds.length) return "";
+  const rows = sts.map(st => {
     const pct = st.used / st.total * 100, lv = stLevel(pct);
-    return `<div class="st ${lv}" title="${esc(`${st.name} (${st.type}) · content: ${st.content}${st.shared ? " · shared" : ""}`)}">
-      <div class="sth"><b>${esc(st.name)}</b><span>${esc(st.type)}</span><em>${Math.round(pct)}%</em></div>
-      <div class="stbar"><i style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div>
-      <div class="stt">${fmtSize(st.used)} of ${fmtSize(st.total)} used · ${fmtSize(st.total - st.used)} free</div></div>`; }).join("");
-  const disks = ds.length ? `<div class="st disks"><div class="sth"><b>Disks</b><span>health from SMART</span></div>
-      ${ds.map(d => { const h = d.health.toUpperCase(), cls = /FAIL/.test(h) ? "bad" : /PASS|OK/.test(h) ? "ok" : "unk";
-        return `<div class="dk"><span class="dkn">${esc(d.model || d.dev)}</span><span class="dks">${esc(d.dev)} · ${fmtSize(d.size)}${d.wearout != null ? ` · wearout ${d.wearout}%` : ""}</span>
-          <span class="dkh ${cls}" title="SMART health as reported by Proxmox${d.wearout != null ? ". Wearout is shown exactly as in Proxmox (Disks)" : ""}">${esc(h)}</span></div>`; }).join("")}</div>` : "";
-  box.innerHTML = `<div class="sthead">Storage</div>${tiles}${disks}`;
+    return `<div class="nst ${lv}" title="${esc(`${st.name} (${st.type}) · ${fmtSize(st.used)} of ${fmtSize(st.total)} used · ${fmtSize(st.total - st.used)} free · content: ${st.content}`)}">
+      <span class="ni">${ICO[stIcon(st.type)]}</span>
+      <div class="nsb"><div class="nsh"><b>${esc(st.name)}</b><span>${fmtSize(st.used)} / ${fmtSize(st.total)}</span><em>${Math.round(pct)}%</em></div>
+      <div class="stbar"><i style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div></div></div>`; }).join("");
+  const disks = ds.map(d => {
+    const h = d.health.toUpperCase(), cls = /FAIL/.test(h) ? "bad" : /PASS|OK/.test(h) ? "ok" : "unk";
+    const life = d.wearout != null ? `${d.wearout}% life left` : "";
+    return `<div class="ndk ${cls}" title="${esc(`${d.model} · ${d.dev} · ${fmtSize(d.size)}${life ? " · " + life : ""} · SMART: ${h}${d.wearout != null ? "\nLife left as Proxmox reports it (Disks → Wearout)" : ""}`)}">
+      <span class="ni">${ICO[diskIcon(d)]}</span><span class="ndn">${esc(d.model || d.dev)}</span>
+      <span class="nds">${fmtSize(d.size)}${life ? " · " + life : ""}</span><span class="dkh ${cls}">${esc(h)}</span></div>`; }).join("");
+  return `<div class="nstore">${sts.length ? `<div class="nlab">Storage</div><div class="nstg">${rows}</div>` : ""}
+    ${ds.length ? `<div class="nlab">Disks</div><div class="ndg">${disks}</div>` : ""}</div>`;
 }
 function chipRow(g, run){
   const html = pendChip(g, run) + bkChip(g);
