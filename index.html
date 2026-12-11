@@ -334,19 +334,36 @@
   .pend.sec{background:rgba(248,113,113,.14);color:#fca5a5}
   .pend.ok{background:rgba(52,211,153,.1);color:var(--up);font-weight:500}
   .card.node.full{grid-column:1/-1}
+  .ncomp{display:grid;grid-template-columns:minmax(260px,1.05fr) minmax(220px,1fr);gap:16px 34px;align-items:center}
+  .ncomp.has-store{grid-template-columns:minmax(260px,1fr) minmax(250px,.95fr) minmax(300px,1.25fr)}
+  .nhead{display:flex;flex-direction:column;gap:12px;min-width:0}
+  .nhead .top{margin:0}
+  .nstats{display:grid;grid-template-columns:1fr 1fr;gap:12px 22px;min-width:0}
+  .ns{min-width:0}
+  .nsr{display:flex;align-items:baseline;gap:7px;margin-bottom:5px;white-space:nowrap;overflow:hidden}
+  .nsr span{font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  .nsr b{font-family:var(--mono);font-size:15px}
+  .nsr small{color:var(--dim);font-family:var(--mono);font-size:11px;overflow:hidden;text-overflow:ellipsis}
+  .stbar.thin{height:5px}
+  .stbar.hot i{background:linear-gradient(90deg,#d97706,#f87171)}
+  .nstore2{display:grid;grid-template-columns:1fr 1fr;gap:9px 22px;min-width:0;border-left:1px solid var(--line);padding-left:28px}
+  .nst2{display:grid;grid-template-columns:22px 112px minmax(40px,1fr) 38px;align-items:center;gap:8px;min-width:0;font-size:13px}
+  .nst2 b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+  .nst2 em{font-style:normal;font-family:var(--mono);font-size:12px;text-align:right}
+  .nst2.warn em{color:var(--slow)} .nst2.bad em{color:var(--down)}
+  .nst2.warn .stbar i{background:linear-gradient(90deg,#d97706,#fbbf24)} .nst2.bad .stbar i{background:linear-gradient(90deg,#dc2626,#f87171)}
+  .ni2{width:22px;height:22px;display:grid;place-items:center;color:#a5b4fc} .ni2 svg{width:17px;height:17px}
+  .nst2.warn .ni2{color:var(--slow)} .nst2.bad .ni2{color:var(--down)}
+  @media (max-width:1250px){ .ncomp.has-store{grid-template-columns:minmax(0,1fr) minmax(0,1fr)} .nstore2{grid-column:1/-1;border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:12px} }
+  @media (max-width:720px){ .ncomp,.ncomp.has-store{grid-template-columns:1fr} .nstore2{grid-template-columns:1fr} }
   .card.syn{cursor:default} a.card.syn{cursor:pointer}
   .card.syn.crit{border-color:rgba(248,113,113,.55);box-shadow:0 0 0 1px rgba(248,113,113,.2),0 0 46px -14px rgba(248,113,113,.45)}
-  .sy-body{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:14px 26px;align-items:start}
-  .sy-pools{display:flex;flex-direction:column;gap:11px}
-  .sy-disks{display:flex;flex-wrap:wrap;gap:7px;align-content:flex-start}
-  .sydk{display:inline-flex;align-items:center;gap:6px;padding:5px 9px 5px 6px;border-radius:9px;font-family:var(--mono);font-size:12px;
-        background:rgba(52,211,153,.07);border:1px solid rgba(52,211,153,.18);color:var(--text)}
-  .sydk em{font-style:normal;color:var(--muted)}
-  .sydk.warn{background:rgba(251,191,36,.08);border-color:rgba(251,191,36,.3)} .sydk.warn em{color:var(--slow)}
-  .sydk.bad{background:rgba(248,113,113,.12);border-color:rgba(248,113,113,.45)} .sydk.bad em{color:#fca5a5}
-  .sydi{width:16px;height:16px;color:var(--up);display:inline-grid} .sydi svg{width:16px;height:16px}
-  .sydk.bad .sydi{color:var(--down)} .sydk.warn .sydi{color:var(--slow)}
-  @media (max-width:720px){ .sy-body{grid-template-columns:1fr} }
+  .sy-chips{margin-top:12px}
+  .sy-vols{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+  .sy-vols:empty{display:none}
+  .sy-vols .nst2{grid-template-columns:22px minmax(70px,auto) minmax(40px,1fr) 38px}
+  .sy-vols .nst2 small{grid-column:2/4;margin-top:-6px;font-family:var(--mono);font-size:11px;color:var(--muted)}
+  .sy-chips .ubadge{align-self:center}
   .nwrap{display:flex;flex-direction:column;gap:14px}
   .nmain{display:flex;flex-direction:column;gap:14px;min-width:0}
   .nwrap.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px 34px;align-items:start}
@@ -887,15 +904,14 @@ function applyUps(record){
 function synCard(it, gi, ii, grid, sec, g){
   const link = !!it.url && !S.editing;
   const el = document.createElement(link ? "a" : "div");
-  el.className = "card syn wide";
+  el.className = "card syn";
   if (link){ el.href = it.url; el.target = "_blank"; el.rel = "noopener"; }
   el.innerHTML = `
     <div class="etools"><button class="ibtn" data-edit title="Edit">${SVG_EDIT}</button><button class="ibtn del" data-del title="Delete">${SVG_DEL}</button></div>
     <div class="top">${iconHTML(it.icon || "synology", it.name)}
-      <div class="meta"><div class="name">${esc(it.name)}</div><div class="desc">${esc(it.desc || "")}</div><div class="addr">SNMP · ${esc(it.host)}</div></div>
-      <span class="ubadge">…</span></div>
-    <div class="pendrow sy-chips"></div>
-    <div class="sy-body"><div class="sy-pools"></div><div class="sy-disks"></div></div>`;
+      <div class="meta"><div class="name">${esc(it.name)}</div><div class="desc">${esc(it.desc || "")}</div><div class="addr">SNMP · ${esc(it.host)}</div></div></div>
+    <div class="pendrow sy-chips"><span class="ubadge">…</span></div>
+    <div class="sy-vols"></div>`;
   glow(el);
   if (S.editing) wireDrag(el, gi, ii);
   el.querySelector("[data-edit]").onclick = e => { e.preventDefault(); openItem(gi, ii); };
@@ -921,8 +937,8 @@ function applySyn(record){
     if (!r){ badge.className = "ubadge"; badge.textContent = "…"; return; }
     if (!r.ok){
       badge.className = "ubadge bad"; badge.textContent = "NO ANSWER";
-      q(".sy-chips").innerHTML = `<span class="pend sec" title="${esc(r.error || "")}">${esc(r.error || "The Synology does not answer")}</span>`;
-      q(".sy-pools").innerHTML = q(".sy-disks").innerHTML = ""; return;
+      q(".sy-chips").innerHTML = `<span class="ubadge bad">NO ANSWER</span><span class="pend sec" title="${esc(r.error || "")}">${esc(r.error || "The Synology does not answer")}</span>`;
+      q(".sy-vols").innerHTML = ""; return;
     }
     const probs = synProblems(r), busy = r.pools.some(x => /scrubbing|parity checking|syncing|repairing|expanding|migrating/.test(x.status));
     const lvl = probs.length ? "bad" : (r.temp != null && r.temp >= 60) ? "warn" : "ok";
@@ -930,21 +946,26 @@ function applySyn(record){
     badge.className = "ubadge " + lvl;
     badge.textContent = lvl === "bad" ? "ATTENTION" : busy ? "BUSY" : "HEALTHY";
     badge.title = probs.join("\n") || "Everything reports normal";
+    const badD = r.disks.filter(d => d.status !== "normal" && d.status !== "initialized");
+    const temps = r.disks.map(d => d.temp).filter(t => t != null), maxT = temps.length ? Math.max(...temps) : null;
+    const dTip = r.disks.map(d => `${d.status !== "normal" && d.status !== "initialized" ? "✗" : "✓"} ${d.name} · ${d.model || "?"} · ${d.status}${d.temp != null ? ` · ${d.temp} °C` : ""}`).join("\n");
+    const isPool = x => /pool/i.test(x.name), poolOk = x => x.status === "normal" || /scrubbing|parity|syncing/.test(x.status);
+    const pools = r.pools.filter(isPool), pTip = pools.map(x => `${poolOk(x) ? "✓" : "✗"} ${x.name} · ${x.status}`).join("\n");
     q(".sy-chips").innerHTML = [
-      `<span class="pend" title="${esc(r.model)}">${esc(r.dsm || r.model)}</span>`,
+      `<span class="ubadge ${lvl}" title="${esc(probs.join("\n") || "Everything reports normal")}">${lvl === "bad" ? "ATTENTION" : busy ? "BUSY" : "HEALTHY"}</span>`,
+      `<span class="pend" title="${esc(`${r.model} · ${r.dsm || ""}`)}">${esc((r.dsm || r.model).replace(/-\d{4,}/, "").replace(/ Update /, " U"))}</span>`,
       r.temp != null ? `<span class="pend ${r.temp >= 60 ? "warn" : ""}" title="System temperature">${r.temp} °C</span>` : "",
-      r.upgrade ? `<span class="pend warn" title="A DSM update is available. Install it in DSM: Control Panel → Update & Restore.">DSM update available</span>` : "",
-      ...probs.map(x => `<span class="pend sec">${esc(x)}</span>`)].join("");
-    q(".sy-pools").innerHTML = r.pools.filter(x => x.total).map(x => {
-      const pct = (x.total - x.free) / x.total * 100, lv = x.status !== "normal" && !/scrubbing|parity|syncing/.test(x.status) ? "bad" : stLevel(pct);
-      return `<div class="nst ${lv}" title="${esc(`${x.name} · ${x.status} · ${fmtSize(x.total - x.free)} of ${fmtSize(x.total)} used · ${fmtSize(x.free)} free`)}">
-        <span class="ni">${ICO[/volume/i.test(x.name) ? "drive" : "net"]}</span>
-        <div class="nsb"><div class="nsh"><b>${esc(x.name)}</b><span>${x.status !== "normal" ? esc(x.status) : `${fmtSize(x.total - x.free)} / ${fmtSize(x.total)}`}</span><em>${Math.round(pct)}%</em></div>
-        <div class="stbar"><i style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div></div></div>`; }).join("");
-    q(".sy-disks").innerHTML = r.disks.map(d => {
-      const bad = d.status !== "normal" && d.status !== "initialized", hot = d.temp != null && d.temp >= 50;
-      return `<span class="sydk ${bad ? "bad" : hot ? "warn" : "ok"}" title="${esc(`${d.name} · ${d.model} · ${d.status}${d.temp != null ? ` · ${d.temp} °C` : ""}`)}">
-        <span class="sydi">${ICO.hdd}</span>${esc(d.name.replace(/^Disk\s*/i, "#"))}<em>${bad ? esc(d.status) : d.temp != null ? `${d.temp}°` : "ok"}</em></span>`; }).join("");
+      r.disks.length && !badD.length ? (`<span class="pend ok ${maxT >= 50 ? "warn" : ""}" title="${esc(dTip)}">✓ ${r.disks.length} drives${maxT != null ? ` · max ${maxT}°` : ""}</span>`) : "",
+      pools.length && pools.every(poolOk) ? `<span class="pend ok" title="${esc(pTip)}">✓ ${pools.length === 1 ? "pool" : pools.length + " pools"} ${busy ? "busy" : "ok"}</span>` : "",
+      r.upgrade ? `<span class="pend warn" title="A DSM update is available. Install it in DSM: Control Panel → Update & Restore.">DSM update</span>` : "",
+      ...probs.map(x => `<span class="pend sec" title="${esc(dTip)}">${esc(x)}</span>`)].join("");
+    // Volumes get a usage bar. A storage pool's "free" is only unallocated space (often 0), so pools are shown as a status chip instead.
+    const vols = r.pools.filter(x => x.total && !isPool(x));
+    q(".sy-vols").innerHTML = vols.map(x => {
+      const pct = (x.total - x.free) / x.total * 100, lv = !poolOk(x) ? "bad" : stLevel(pct);
+      return `<div class="nst2 ${lv}" title="${esc(`${x.name} · ${x.status} · ${fmtSize(x.total - x.free)} of ${fmtSize(x.total)} used · ${fmtSize(x.free)} free`)}">
+        <span class="ni2">${ICO.drive}</span><b>${esc(x.name)}</b><div class="stbar thin"><i style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div><em>${Math.round(pct)}%</em>
+        <small>${poolOk(x) ? `${fmtSize(x.free)} free of ${fmtSize(x.total)}` : esc(x.status)}</small></div>`; }).join("");
     if (record && S.synPrev[c.syn] !== undefined && S.synPrev[c.syn] !== lvl && (lvl === "bad" || S.synPrev[c.syn] === "bad"))
       toast(lvl === "bad" ? `${c.it.name}: ${probs[0]}` : `${c.it.name} is healthy again`, {bad:lvl === "bad", ms:9000});
     if (record) S.synPrev[c.syn] = lvl;
@@ -1129,20 +1150,28 @@ function renderPx(){
   const ver = (n.pveversion || "").replace(/^pve-manager\//, "PVE ").split("/")[0];
   node.el.dataset.text = `${n.name} proxmox node`;
   const nodeIco = node.el.querySelector(".top > .ico");
-  const store = nodeStore(px);
-  node.el.innerHTML = `<div class="nwrap ${store ? "two" : ""}"><div class="nmain">
-    <div class="top">${iconHTML("proxmox", "P")}<div class="meta"><div class="name">${esc(n.name || "pve")}</div>
-      <div class="desc">${esc(ver)} · ${esc(n.model || "")}</div></div>${SVG_GO}</div>
-    ${hostChips(px)}
-    <div class="bigstats">
-      <div class="bs"><div class="k">CPU</div><div class="v">${cpu.toFixed(1)}%</div><div class="t">${n.cpus || "?"} threads</div></div>
-      <div class="bs"><div class="k">RAM</div><div class="v">${Math.round(memPct)}%</div><div class="t">${fmtBytes(n.mem_used)} / ${fmtBytes(n.mem_total)}</div></div>
-      <div class="bs"><div class="k">Load</div><div class="v">${esc((n.loadavg || [])[0] ?? "–")}</div><div class="t">${esc((n.loadavg || []).slice(1).join(" · "))}</div></div>
-      <div class="bs"><div class="k">Uptime</div><div class="v">${fmtUp(n.uptime) || "–"}</div><div class="t">${running} guests running</div></div>
+  // Compact pve card: name + chips | small stats | storage rows (disks as one chip)
+  const sts = px.storage || [], hasStore = sts.length > 0;
+  const stat = (k, v, sub, pct) => `<div class="ns"><div class="nsr"><span>${k}</span><b>${v}</b><small>${sub}</small></div>${pct != null ? `<div class="stbar thin ${pct > 85 ? "hot" : ""}"><i style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div>` : ""}</div>`;
+  node.el.innerHTML = `<div class="ncomp ${hasStore ? "has-store" : ""}">
+    <div class="nhead">
+      <div class="top">${iconHTML("proxmox", "P")}<div class="meta"><div class="name">${esc(n.name || "pve")}</div>
+        <div class="desc">${esc(ver)} · ${esc((n.model || "").replace(/\(R\)|\(TM\)/g, ""))}</div></div>${SVG_GO}</div>
+      <div class="pendrow">${hostChips(px)}${diskChip(px)}</div>
     </div>
-    <div class="meters">${meter("CPU", cpu, "")}${meter("RAM", memPct, "")}</div></div>
-    ${store}</div>`;
-  node.el.classList.toggle("full", !!store);
+    <div class="nstats">
+      ${stat("CPU", `${cpu.toFixed(1)}%`, `${n.cpus || "?"} threads`, cpu)}
+      ${stat("RAM", `${Math.round(memPct)}%`, `${fmtBytes(n.mem_used)} / ${fmtBytes(n.mem_total)}`, memPct)}
+      ${stat("Load", esc((n.loadavg || [])[0] ?? "–"), esc((n.loadavg || []).slice(1).join(" · ")), null)}
+      ${stat("Uptime", fmtUp(n.uptime) || "–", `${running} guests running`, null)}
+    </div>
+    ${hasStore ? `<div class="nstore2">${sts.map(st => {
+      const pct = st.used / st.total * 100, lv = stLevel(pct);
+      return `<div class="nst2 ${lv}" title="${esc(`${st.name} (${st.type}) · ${fmtSize(st.used)} of ${fmtSize(st.total)} used · ${fmtSize(st.total - st.used)} free`)}">
+        <span class="ni2">${ICO[stIcon(st.type)]}</span><b>${esc(st.name)}</b>
+        <div class="stbar thin"><i style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div><em>${Math.round(pct)}%</em></div>`; }).join("")}</div>` : ""}
+  </div>`;
+  node.el.classList.toggle("full", true);
   if (nodeIco) node.el.querySelector(".top > .ico").replaceWith(nodeIco);
 
   const order = [...px.guests].sort((a,b) => (a.status === "running" ? 0 : 1) - (b.status === "running" ? 0 : 1) || a.id - b.id);
@@ -1202,9 +1231,9 @@ function hostChips(px){
   const a = px.apt; if (!a) return "";
   const list = a.pk.join(", ") + (a.n > a.pk.length ? " …" : "");
   const rb = a.reboot ? `<span class="pend warn" title="${esc(`Running kernel ${a.kernelRun}, installed ${a.kernelNew}. Reboot the host in Proxmox when it suits you to start using the new kernel.`)}">⟳ reboot to use new kernel</span>` : "";
-  if (!a.n) return `<div class="pendrow"><span class="pend ok" title="No updates waiting for the Proxmox host">✓ host up to date</span>${rb}</div>`;
-  return `<div class="pendrow"><span class="pend" title="${esc(`Waiting on the Proxmox host: ${list}\nUpdate the host in Proxmox: ${px.node?.name || "pve"} → Updates. The dashboard never touches the host.`)}">↑ ${a.n} host ${a.n === 1 ? "update" : "updates"}</span>`
-    + (a.kernel && !a.reboot ? `<span class="pend sec" title="A new Proxmox kernel is waiting to be installed. It is used after the host is rebooted.">new kernel waiting</span>` : "") + rb + `</div>`;
+  if (!a.n) return `<span class="pend ok" title="No updates waiting for the Proxmox host">✓ host up to date</span>${rb}`;
+  return `<span class="pend" title="${esc(`Waiting on the Proxmox host: ${list}\nUpdate the host in Proxmox: ${px.node?.name || "pve"} → Updates. The dashboard never touches the host.`)}">↑ ${a.n} host ${a.n === 1 ? "update" : "updates"}</span>`
+    + (a.kernel && !a.reboot ? `<span class="pend sec" title="A new Proxmox kernel is waiting to be installed. It is used after the host is rebooted.">new kernel waiting</span>` : "") + rb;
 }
 // Storage and disk health (read-only)
 const stLevel = pct => pct >= 95 ? "bad" : pct >= 85 ? "warn" : "ok";
@@ -1228,7 +1257,16 @@ const ICO = {
 };
 const stIcon = t => /^(pbs)$/.test(t) ? "backup" : /^(nfs|cifs|smb|glusterfs|cephfs|rbd|iscsi|iscsidirect)$/.test(t) ? "net" : "drive";
 const diskIcon = d => /nvme/i.test(d.type || d.dev) ? "nvme" : /ssd/i.test(d.type) ? "ssd" : /hdd|sata|sas/i.test(d.type) ? "hdd" : "ssd";
-// Storage and disks live inside the pve card
+// Disks: one chip on the pve card, details on hover
+function diskChip(px){
+  const ds = px.disks || []; if (!ds.length) return "";
+  const bad = ds.filter(d => /fail/i.test(d.health));
+  const tip = ds.map(d => `${/fail/i.test(d.health) ? "✗" : "✓"} ${d.model || d.dev} · ${fmtSize(d.size)}${d.wearout != null ? ` · ${d.wearout}% life left` : ""} · ${d.health}`).join("\n");
+  return bad.length
+    ? `<span class="pend sec" title="${esc(tip)}">${bad.length} ${bad.length === 1 ? "disk" : "disks"} failing</span>`
+    : `<span class="pend ok" title="${esc(tip)}">✓ ${ds.length} ${ds.length === 1 ? "disk" : "disks"} healthy</span>`;
+}
+// (older, roomier layout - kept for reference, not used)
 function nodeStore(px){
   const sts = px.storage || [], ds = px.disks || [];
   if (!sts.length && !ds.length) return "";

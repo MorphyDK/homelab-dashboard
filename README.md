@@ -59,13 +59,13 @@ Opens the built-in Proxmox web terminal (noVNC / xterm.js) for that exact guest.
 See how many updates — and **security** updates — are waiting on each machine. Press **Update**: only machines with updates waiting are ticked, so up-to-date machines are skipped. Watch the progress live.
 
 ### 💾 Storage and disk health
-Right inside the pve card: every Proxmox storage (local, local-lvm, PBS, NFS shares …) with an icon and a fill bar — amber at 85 %, red at 95 % — and every disk in the host with its SMART health and life left. Warnings also show in the Proxmox heading.
+Right inside the slim pve card: every Proxmox storage (local, local-lvm, PBS, NFS shares …) with an icon and a fill bar — amber at 85 %, red at 95 % — and a disk chip (*✓ 3 disks healthy*) that turns red if a disk's SMART health fails. Hover it to see every disk with its life left. Warnings also show in the Proxmox heading.
 
 ### 🟧 Proxmox host updates
 The pve card shows how many updates are waiting for the **host itself**, and tells you when a new kernel is installed but the host still needs a **reboot** to use it. Read-only: you still update the host in Proxmox, the dashboard never touches it.
 
 ### 🗄 Synology NAS
-A card for your Synology over SNMP: system health, DSM version and *update available*, temperature, every storage pool and volume with a fill bar, and every disk with its status and temperature. A crashed disk or a degraded pool turns the card red.
+A compact card for your Synology over SNMP: health badge, DSM version and *update available*, temperature, one chip for all drives and one for the pools (hover for every disk with its temperature), and each volume with a fill bar. A crashed disk or a degraded pool turns the card red and names the problem.
 
 ### 📱 An app on your phone
 Add it to your iPhone or Android home screen and it opens full screen with its own icon, like a real app.
