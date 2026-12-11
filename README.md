@@ -44,7 +44,7 @@
 <td width="50%" valign="top">
 
 ### 📡 Live status
-TCP checks of every service with response time and history. Online counter, “checked 10 s ago”, and the page updates itself.
+TCP checks of every service with response time and history. The **Services** counter shows how many respond: hover to see what is down, click to show only those. The page updates itself.
 
 ### 🖥️ Proxmox auto-discovery
 All containers and VMs appear by themselves through the Proxmox API: CPU, RAM, IP, uptime, running/stopped. Machines you delete disappear by themselves too. Your own services stay separate cards that you choose and arrange yourself.
@@ -522,7 +522,7 @@ The UPS card reads network cards over SNMP. A USB UPS is usually read by NUT; su
 <details>
 <summary><b>The Console button asks me to log in / shows 401</b></summary>
 <br>
-The console is Proxmox’s own. Log in to the Proxmox web UI in the same browser once, then the button works.
+The console is Proxmox’s own web terminal, so it needs a Proxmox login in the same browser. A Proxmox login lasts about 2 hours when no Proxmox tab is open. The first time you press <b>Console</b> the dashboard explains this and offers a <b>Log in to Proxmox</b> button. Log in there, then open the console again. Keeping a Proxmox tab open avoids it.
 </details>
 
 <br>

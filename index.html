@@ -57,6 +57,9 @@
   .pill .k{color:var(--muted);font-size:12.5px}
   .pill .v{font-family:var(--mono);font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
   .health{width:32px;height:32px}
+  .pill.clickable{cursor:pointer;transition:border-color .2s,box-shadow .2s}
+  .pill.clickable:hover{border-color:var(--line-2)}
+  .pill.clickable.on{border-color:rgba(248,113,113,.6);box-shadow:0 0 0 3px rgba(248,113,113,.12)}
   .health circle,.ring circle{fill:none}
   .health circle{stroke-width:4}
   .health .track,.ring .track{stroke:var(--line-2)}
@@ -421,9 +424,9 @@
       <input id="q" type="text" placeholder="Search services and machines…" autocomplete="off" spellcheck="false">
       <span class="kbd">/</span>
     </label>
-    <div class="pill" title="Services responding">
+    <div class="pill clickable" id="onlinePill" title="Services responding" role="button" tabindex="0">
       <svg class="health" viewBox="0 0 40 40"><circle class="track" cx="20" cy="20" r="16"/><circle class="fill" id="hfill" cx="20" cy="20" r="16" stroke-dasharray="100.5" stroke-dashoffset="100.5"/></svg>
-      <div><div class="k">Online</div><div class="v" id="online">–</div></div>
+      <div><div class="k">Services</div><div class="v" id="online">–</div></div>
     </div>
     <div class="pill" title="Average response time"><div><div class="k">Response</div><div class="v" id="avg">–</div></div></div>
     <div class="pill refresh" id="refresh" title="Click to check now (R)">
@@ -513,6 +516,15 @@
   <div class="field"><label class="switch"><input type="checkbox" id="sAuto"> Update the dashboard automatically at night (from GitHub)</label></div>
   <div class="formerr" id="setErr"></div>
   <div class="btns"><button type="button" class="btn sm" data-close>Cancel</button><button class="btn sm primary">Save</button></div>
+</form></dialog>
+
+<!-- console hint -->
+<dialog id="dlgConsole"><form class="dlg" method="dialog">
+  <h3>Before the console works</h3>
+  <p class="lead">The console is <b>Proxmox's own</b> web terminal. It only works when you are <b>logged in to Proxmox in this browser</b>.</p>
+  <p class="lead" style="margin-top:-4px">If it says <code>Error 401: Authentication failed</code>, press <b>Log in to Proxmox</b>, log in there, and open the console again. A Proxmox login lasts about 2 hours when no Proxmox tab is open, so keeping a Proxmox tab open helps.</p>
+  <div class="field" style="margin-top:4px"><label class="switch"><input type="checkbox" id="conHide"> Don't show this again</label></div>
+  <div class="btns"><a class="btn sm left" id="conLogin" target="_blank" rel="noopener">Log in to Proxmox ↗</a><button class="btn sm" value="no">Cancel</button><button class="btn sm primary" id="conOpen" value="open">Open console</button></div>
 </form></dialog>
 
 <!-- confirm -->
@@ -825,6 +837,12 @@ function applyStatus(results, record){
     if (record) S.prev[c.key] = r.up;
   });
   $("#online").textContent = total ? `${up}/${total}` : "–";
+  S.downNames = S.cards.filter(c => c.key && results[c.key] && !results[c.key].up).map(c => c.it.name);
+  $("#onlinePill").title = !total ? "No services with a status check yet"
+    : S.downNames.length ? `Down: ${S.downNames.join(", ")}\nClick to show only these` : "All services respond";
+  if (S.downOnly && !S.downNames.length){ S.downOnly = false; }
+  $("#onlinePill").classList.toggle("on", !!S.downOnly);
+  if (record) filter(false);
   $("#avg").textContent = n ? `${Math.round(sum/n)} ms` : "–";
   const pct = total ? up/total : 0, fill = $("#hfill");
   fill.style.strokeDashoffset = 100.5 * (1 - pct);
@@ -868,6 +886,21 @@ function updatable(g){
   if (!g.enrolled) return "not set up for updates yet";
   if (g.status !== "running") return "is stopped";
   return null;
+}
+// The console is Proxmox's own page and needs a Proxmox login in this browser: explain that once
+function openConsole(g){
+  const go = () => window.open(consoleUrl(g), `pve-${g.id}`, "width=1100,height=700");
+  let hide = false;
+  try { hide = localStorage.getItem("hd-console-hint") === "off"; } catch {}
+  if (hide) return go();
+  const d = $("#dlgConsole");
+  $("#conLogin").href = (S.px?.pveWeb || "").replace(/\/$/, "") + "/";
+  $("#conHide").checked = false;
+  d.onclose = () => {
+    if ($("#conHide").checked){ try { localStorage.setItem("hd-console-hint", "off"); } catch {} }
+    if (d.returnValue === "open") go();
+  };
+  d.returnValue = ""; d.showModal();
 }
 function consoleUrl(g){
   const px = S.px, base = (px.pveWeb || "").replace(/\/$/, ""), node = encodeURIComponent(px.node?.name || "pve");
@@ -976,13 +1009,13 @@ function renderPx(){
       ${pendChip(g, run)}
       ${run ? `<div class="meters">${meter("CPU", cpuP, cpuP.toFixed(1) + "%")}${meter("RAM", memP, `${fmtBytes(g.mem)} / ${fmtBytes(g.maxmem)}`.replace(/ GB \/ /, " / ").replace(/ MB \/ (?=.*MB)/, " / "))}</div>` : ""}
       <div class="gacts">
-        <button class="btn sm" data-console title="Open the Proxmox console">
+        <button class="btn sm" data-console title="Open the Proxmox console (needs a Proxmox login in this browser)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 8 4 4-4 4M12 17h7"/></svg>Console</button>
         ${updBtn}${rbBtn}${scrBtn}${S.me.auth && g.enrolled && !oldScript ? `<button class="ibtn" data-enroll title="Update settings" style="width:34px;height:34px">⚙</button>` : ""}
         <span class="up">${run ? fmtUp(g.uptime) : ""}</span>
       </div>`;
     if (oldIco) c.el.querySelector(".top > .ico").replaceWith(oldIco);
-    c.el.querySelector("[data-console]").onclick = () => window.open(consoleUrl(g), `pve-${g.id}`, "width=1100,height=700");
+    c.el.querySelector("[data-console]").onclick = () => openConsole(g);
     const ub = c.el.querySelector("[data-upd]"); if (ub) ub.onclick = () => openUpdate([g.id]);
     c.el.querySelectorAll("[data-enroll]").forEach(b => b.onclick = () => openEnroll(g));
     const rb = c.el.querySelector("[data-reboot]"); if (rb) rb.onclick = () => rebootGuest(g);
@@ -1016,15 +1049,28 @@ function updateCount(){
 function filter(select = true){
   const q = $("#q").value.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
   let shown = 0;
-  S.cards.forEach(c => { const ok = !words.length || words.every(w => c.text.includes(w)); c.el.classList.toggle("hidden", !ok); if (ok) shown++; });
+  const downOnly = !!S.downOnly && !S.editing;
+  S.cards.forEach(c => {
+    let ok = !words.length || words.every(w => c.text.includes(w));
+    if (downOnly) ok = ok && !!c.key && !!S.results[c.key] && !S.results[c.key].up;
+    c.el.classList.toggle("hidden", !ok); if (ok) shown++; });
   document.querySelectorAll("#groups section[data-gi]").forEach(sec => sec.classList.toggle("hidden", !S.editing && !S.cards.some(c => c.sec === sec && !c.el.classList.contains("hidden"))));
   let pxShown = 0;
   for (const [, c] of S.pxCards){ const ok = !words.length || words.every(w => (c.el.dataset.text || "").includes(w)); c.el.classList.toggle("hidden", !ok); if (ok) pxShown++; }
-  if (S.pxCards.size && words.length) $("#pxSection").classList.toggle("hidden", !pxShown);
+  if (downOnly) $("#pxSection").classList.add("hidden");
+  else if (S.pxCards.size && words.length) $("#pxSection").classList.toggle("hidden", !pxShown);
   else if (S.px?.configured) $("#pxSection").classList.remove("hidden");
   $("#empty").classList.toggle("show", !!words.length && !shown && !pxShown);
   if (select) pick(q ? 0 : -1);
 }
+function toggleDownOnly(){
+  if (!S.downNames?.length){ S.downOnly = false; toast("All services respond ✓"); }
+  else { S.downOnly = !S.downOnly; if (S.downOnly) toast(`Showing only what is down: ${S.downNames.join(", ")}`, {ms:4000}); }
+  $("#onlinePill").classList.toggle("on", !!S.downOnly);
+  filter(false);
+}
+$("#onlinePill").onclick = toggleDownOnly;
+$("#onlinePill").onkeydown = e => { if (e.key === "Enter" || e.key === " "){ e.preventDefault(); toggleDownOnly(); } };
 const visible = () => [...S.cards.map(c => c.el), ...[...S.pxCards.values()].map(c => c.el)].filter(el => !el.classList.contains("hidden"));
 function pick(i){
   const v = visible(); document.querySelectorAll(".card.sel").forEach(e => e.classList.remove("sel"));
