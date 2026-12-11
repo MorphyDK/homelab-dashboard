@@ -199,7 +199,8 @@ def validate_services(data, old_comm=None):
         "subtitle": _text(data.get("subtitle"), "Subtitle", 120),
         "refresh": 15,
         "slowMs": 150,
-        "pxPos": "bottom" if data.get("pxPos") == "bottom" else "top",
+        "pxPos": 0,
+        "width": data.get("width") if data.get("width") in ("normal", "wide", "full") else "wide",
         "groups": [],
     }
     try:
@@ -250,6 +251,9 @@ def validate_services(data, old_comm=None):
                             snmpVer="1" if str(it.get("snmpVer")) == "1" else "2c")
             clean.append(item)
         out["groups"].append({"name": gname, "items": clean})
+    px = data.get("pxPos")
+    n = len(out["groups"])
+    out["pxPos"] = n if px == "bottom" else max(0, min(n, px)) if isinstance(px, int) and not isinstance(px, bool) else 0
     return out
 
 

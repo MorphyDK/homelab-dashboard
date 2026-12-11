@@ -31,10 +31,10 @@
   @keyframes drift{0%{transform:translate(0,0) scale(1)}50%{transform:translate(6vw,4vh) scale(1.12)}100%{transform:translate(-4vw,8vh) scale(.94)}}
   .grid{position:absolute;inset:0;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:56px 56px;mask-image:radial-gradient(ellipse at 50% 0%,#000 0%,transparent 70%);opacity:.5}
 
-  .wrap{max-width:1320px;margin:0 auto;padding:44px 28px 120px}
+  .wrap{max-width:var(--maxw,1760px);margin:0 auto;padding:44px 28px 120px}
 
   /* ---------- header ---------- */
-  header{display:grid;grid-template-columns:1fr auto;gap:28px;align-items:end;margin-bottom:30px}
+  header{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:28px;align-items:end;margin-bottom:30px}
   .greet{font-size:14px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:10px}
   h1{margin:0;font-size:clamp(34px,5vw,56px);font-weight:700;letter-spacing:-.03em;line-height:1;
      background:linear-gradient(120deg,#fff 10%,#b8c6ff 45%,#d8b4fe 80%);-webkit-background-clip:text;background-clip:text;color:transparent}
@@ -374,14 +374,30 @@
   .urows b{font-family:var(--mono);font-weight:500;text-align:right}
   .card.ups.onbat{border-color:rgba(251,191,36,.55);box-shadow:0 0 0 1px rgba(251,191,36,.2),0 0 46px -12px rgba(251,191,36,.45)}
   .card.ups.crit{border-color:rgba(248,113,113,.6);box-shadow:0 0 0 1px rgba(248,113,113,.25),0 0 46px -12px rgba(248,113,113,.5)}
-  .pill.ups .batico{width:30px;height:16px}
-  .pill.ups.onbat{border-color:rgba(251,191,36,.6);animation:upsPulse 1.6s ease-in-out infinite}
-  .pill.ups.crit{border-color:rgba(248,113,113,.7)}
-  @keyframes upsPulse{50%{box-shadow:0 0 0 4px rgba(251,191,36,.15)}}
+  .upsbox{display:flex;flex-direction:column;gap:10px;width:340px;align-self:end}
+  .uw{display:block;padding:12px 14px 11px;border-radius:14px;border:1px solid var(--line);background:var(--panel);backdrop-filter:blur(14px);
+      color:inherit;text-decoration:none;transition:border-color .3s,box-shadow .3s}
+  a.uw:hover{border-color:var(--line-2)}
+  .uw .l1{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+  .uw .nm{flex:1;min-width:0;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .uw .l2{display:flex;align-items:center;gap:12px}
+  .uw .pct{font-family:var(--mono);font-size:21px;font-weight:600;min-width:62px;font-variant-numeric:tabular-nums;line-height:1}
+  .uw .ubat{flex:1;height:22px;padding:2px;border-radius:7px}
+  .uw .ubat:after{top:6px;height:7px}
+  .uw .ubat i{border-radius:5px}
+  .uw .l3{margin-top:8px;color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .uw .l4{margin-top:2px;color:var(--dim);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .uw.onbat{border-color:rgba(251,191,36,.6);animation:upsPulse 1.8s ease-in-out infinite}
+  .uw.crit{border-color:rgba(248,113,113,.7);animation:upsPulseR 1.4s ease-in-out infinite}
+  .uw.down{border-color:rgba(248,113,113,.35)}
+  @keyframes upsPulse{50%{box-shadow:0 0 0 4px rgba(251,191,36,.14),0 0 40px -8px rgba(251,191,36,.4)}}
+  @keyframes upsPulseR{50%{box-shadow:0 0 0 4px rgba(248,113,113,.16),0 0 40px -8px rgba(248,113,113,.45)}}
+  .card.upsedit .desc{color:var(--accent)}
+  @media (max-width:1100px){ header{grid-template-columns:minmax(0,1fr) auto} .upsbox{grid-column:1/-1;order:3;width:auto;flex-direction:row;flex-wrap:wrap} .uw{flex:1 1 300px} }
   .utest{font-size:13px;margin-top:8px;min-height:18px;color:var(--muted)}
   .utest.ok{color:var(--up)} .utest.bad{color:var(--down)}
   @media (max-width:900px){ .btn .lbl{display:none} .card.wide{grid-column:auto} .node .bigstats{grid-template-columns:1fr 1fr} }
-  @media (max-width:720px){ header{grid-template-columns:1fr}.clock{text-align:left} .wrap{padding:28px 16px 120px} .kbd{display:none} }
+  @media (max-width:720px){ header{grid-template-columns:1fr;gap:18px}.clock{text-align:left} .editbar .info{display:none} .editbar{max-width:calc(100vw - 24px);flex-wrap:wrap;justify-content:center} .wrap{padding:28px 16px 120px} .kbd{display:none} }
   @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.card.anim{opacity:1}}
 </style>
 </head>
@@ -395,6 +411,7 @@
       <h1 id="title">Homelab</h1>
       <div class="sub" id="subtitle"></div>
     </div>
+    <div class="upsbox hide" id="upsBox" aria-label="UPS"></div>
     <div class="clock"><div class="time" id="time">--:--</div><div class="date" id="date"></div></div>
   </header>
 
@@ -409,9 +426,6 @@
       <div><div class="k">Online</div><div class="v" id="online">–</div></div>
     </div>
     <div class="pill" title="Average response time"><div><div class="k">Response</div><div class="v" id="avg">–</div></div></div>
-    <div class="pill ups hide" id="upsPill" title="UPS">
-      <svg class="batico" viewBox="0 0 30 16"><rect x="1" y="1" width="25" height="14" rx="3" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-width="1.5"/><rect x="27" y="5" width="2.5" height="6" rx="1" fill="currentColor" fill-opacity=".5"/><rect id="upsPillFill" x="3" y="3" width="0" height="10" rx="1.5" fill="var(--up)"/></svg>
-      <div><div class="k" id="upsPillK">UPS</div><div class="v" id="upsPillV">–</div></div></div>
     <div class="pill refresh" id="refresh" title="Click to check now (R)">
       <svg class="ring" viewBox="0 0 22 22"><circle class="track" cx="11" cy="11" r="9"/><circle class="prog" id="prog" cx="11" cy="11" r="9"/></svg>
       <div><div class="k">Checked</div><div class="v" id="last" style="font-size:14px">–</div></div>
@@ -440,12 +454,13 @@
 
 <!-- redigeringslinje -->
 <div class="editbar" id="editbar">
-  <span class="info">Drag cards to move them · everything is saved instantly</span>
+  <span class="info">Unlocked · drag cards, move sections with ↑ ↓ · saved instantly</span>
   <button class="btn sm" id="ebUndo" disabled>
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>Undo</button>
   <button class="btn sm" id="ebGroup">+ New group</button>
   <button class="btn sm" id="ebSettings">Page settings</button>
-  <button class="btn sm primary" id="ebDone">Done</button>
+  <button class="btn sm primary" id="ebDone" title="Lock the layout">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Lock</button>
 </div>
 
 <!-- login -->
@@ -493,7 +508,8 @@
   <div class="field"><label for="sTitle">Title</label><input id="sTitle" maxlength="60"></div>
   <div class="field"><label for="sSub">Subtitle</label><input id="sSub" maxlength="120"></div>
   <div class="field"><label for="sRefresh">Check every … seconds</label><input id="sRefresh" inputmode="numeric"></div>
-  <div class="field"><label for="sPxPos">Proxmox machines</label><select id="sPxPos"><option value="top">Above your services</option><option value="bottom">Below your services</option></select></div>
+  <div class="field"><label for="sWidth">Page width</label><select id="sWidth"><option value="normal">Normal</option><option value="wide">Wide</option><option value="full">Full screen width</option></select>
+    <div class="hint">Move the Proxmox section like any other section: unlock with Edit and use ↑ ↓.</div></div>
   <div class="field"><label class="switch"><input type="checkbox" id="sAuto"> Update the dashboard automatically at night (from GitHub)</label></div>
   <div class="formerr" id="setErr"></div>
   <div class="btns"><button type="button" class="btn sm" data-close>Cancel</button><button class="btn sm primary">Save</button></div>
@@ -610,8 +626,9 @@ const SVG_DEL = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" str
 const SVG_GO = `<svg class="go" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg>`;
 
 function renderGroups(animate){
-  placePx();
   const cfg = S.cfg;
+  document.documentElement.style.setProperty("--maxw", {normal:"1320px", full:"none"}[cfg.width] || "1760px");
+  const pxs = $("#pxSection"); pxs.remove();
   document.title = cfg.title || "Homelab";
   $("#title").textContent = cfg.title || "Homelab";
   $("#subtitle").textContent = cfg.subtitle || "";
@@ -629,7 +646,7 @@ function renderGroups(animate){
     sec.innerHTML = `<div class="gh">${head}<div class="rule"></div></div><div class="cards"></div>`;
     const grid = sec.querySelector(".cards");
     g.items.forEach((it, ii) => {
-      if (it.type === "ups") return upsCard(it, gi, ii, grid, sec, g, animate ? delay++ : -1);
+      if (it.type === "ups"){ if (S.editing) upsEditCard(it, gi, ii, grid, sec, g); return; }
       const link = !!it.url && !S.editing;
       const el = document.createElement(link ? "a" : "div");
       el.className = "card svc" + (animate ? " anim" : "");
@@ -667,6 +684,8 @@ function renderGroups(animate){
     }
     main.appendChild(sec);
   });
+  placePx(pxs);
+  renderUpsBox();
   applyStatus(S.results, false);
   applyUps(false);
   filter(false);
@@ -674,34 +693,37 @@ function renderGroups(animate){
 }
 
 /* ---------- UPS ---------- */
+// UPS cards live in the header (between the title and the clock). In Edit mode a small card in the group lets you edit them.
 const upsKey = it => `${it.host}:${it.port || 161}`;
-function upsCard(it, gi, ii, grid, sec, g, delay){
-  const link = !!it.url && !S.editing;
-  const el = document.createElement(link ? "a" : "div");
-  el.className = "card ups" + (delay >= 0 ? " anim" : "");
-  if (link){ el.href = it.url; el.target = "_blank"; el.rel = "noopener"; }
-  if (delay >= 0) el.style.animationDelay = `${delay * 30}ms`;
+const upsItems = () => S.cfg.groups.flatMap(g => g.items.filter(it => it.type === "ups"));
+function upsEditCard(it, gi, ii, grid, sec, g){
+  const el = document.createElement("div");
+  el.className = "card svc upsedit";
   el.innerHTML = `
     <div class="etools"><button class="ibtn" data-edit title="Edit">${SVG_EDIT}</button><button class="ibtn del" data-del title="Delete">${SVG_DEL}</button></div>
     <div class="top">${iconHTML(it.icon, it.name)}
-      <div class="meta"><div class="name">${esc(it.name)}</div><div class="desc">${esc(it.desc)}</div><div class="addr">SNMP · ${esc(it.host)}</div></div>
-      ${it.url ? SVG_GO : ""}</div>
-    <div class="ubig"><span class="pct">–</span><span class="ubadge">…</span></div>
-    <div class="rt">waiting for the first reading…</div>
-    <div class="ubat"><i></i></div>
-    <div class="urows">
-      <div><span>Load</span><b data-u="load">–</b></div>
-      <div><span>Input</span><b data-u="in">–</b></div>
-      <div><span>Battery</span><b data-u="bat">–</b></div>
-      <div><span>Last power cut</span><b data-u="last">–</b></div>
-    </div>`;
-  glow(el);
-  if (S.editing) wireDrag(el, gi, ii);
+      <div class="meta"><div class="name">${esc(it.name)}</div><div class="desc">UPS · shown at the top of the page</div><div class="addr">SNMP · ${esc(it.host)}</div></div></div>`;
+  glow(el); wireDrag(el, gi, ii);
   el.querySelector("[data-edit]").onclick = e => { e.preventDefault(); openItem(gi, ii); };
   el.querySelector("[data-del]").onclick = e => { e.preventDefault(); delItem(gi, ii); };
-  if (S.editing) el.addEventListener("dblclick", () => openItem(gi, ii));
+  el.addEventListener("dblclick", () => openItem(gi, ii));
   grid.appendChild(el);
-  S.cards.push({el, it, key:null, ups:upsKey(it), sec, text:`${it.name} ${it.desc||""} ${it.host} ups ${g.name}`.toLowerCase()});
+  S.cards.push({el, it, key:null, ups:upsKey(it), sec, text:`${it.name} ${it.host} ups ${g.name}`.toLowerCase()});
+}
+function renderUpsBox(){
+  const box = $("#upsBox"), items = upsItems();
+  box.innerHTML = ""; S.upsW = [];
+  box.classList.toggle("hide", !items.length);
+  items.forEach(it => {
+    const el = document.createElement(it.url ? "a" : "div");
+    el.className = "uw";
+    if (it.url){ el.href = it.url; el.target = "_blank"; el.rel = "noopener"; }
+    el.innerHTML = `<div class="l1"><span class="nm">${esc(it.name)}</span><span class="ubadge">…</span></div>
+      <div class="l2"><span class="pct">–</span><div class="ubat"><i></i></div></div>
+      <div class="l3">waiting for the first reading…</div><div class="l4 hide"></div>`;
+    box.appendChild(el);
+    S.upsW.push({el, it, key:upsKey(it)});
+  });
 }
 function fmtDur(s){ s = Math.max(0, Math.round(s)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s/60)}m ${s%60}s` : fmtUp(s); }
 function fmtWhen(t){
@@ -715,58 +737,46 @@ function upsLevel(r){
   return (r.charge != null && r.charge <= 30) || r.battery === "low" || r.battery === "depleted" ? "bad" : "warn";
 }
 function applyUps(record){
-  const cards = S.cards.filter(c => c.ups), now = Date.now() / 1000;
+  const now = Date.now() / 1000;
   S.upsPrev ||= {};
   let worst = null;
-  cards.forEach(c => {
-    const r = (S.ups || {})[c.ups], el = c.el, lvl = upsLevel(r);
-    const $u = sel => el.querySelector(sel), badge = $u(".ubadge"), bat = $u(".ubat");
+  (S.upsW || []).forEach(w => {
+    const r = (S.ups || {})[w.key], el = w.el, lvl = upsLevel(r), q = sel => el.querySelector(sel);
+    const badge = q(".ubadge"), bat = q(".ubat"), l3 = q(".l3"), l4 = q(".l4");
     el.classList.toggle("onbat", !!r?.ok && r.onBattery && lvl === "warn");
     el.classList.toggle("crit", !!r?.ok && r.onBattery && lvl === "bad");
     el.classList.toggle("down", !!r && !r.ok);
     if (!r){ badge.className = "ubadge"; badge.textContent = "…"; return; }
     if (!r.ok){
       badge.className = "ubadge bad"; badge.textContent = "NO ANSWER";
-      $u(".pct").textContent = "–"; $u(".rt").textContent = r.error || "The UPS does not answer";
+      q(".pct").textContent = "–"; l3.textContent = r.error || "The UPS does not answer"; l4.classList.add("hide");
       bat.className = "ubat"; bat.querySelector("i").style.setProperty("--v", "0%");
+      el.title = r.error || "";
       return;
     }
     const ch = r.charge ?? null, mins = r.minutes;
     badge.className = "ubadge " + lvl;
     badge.textContent = r.onBattery ? (lvl === "bad" ? "BATTERY LOW" : "ON BATTERY") : r.source === "bypass" ? "BYPASS" : "ON MAINS";
-    $u(".pct").textContent = ch == null ? "–" : `${ch}%`;
-    $u(".rt").textContent = r.onBattery
-      ? `${mins != null ? `about ${mins} min left` : "on battery"} · for ${fmtDur(now - (r.since || now))}`
-      : mins != null ? `${mins} min runtime` : "";
+    q(".pct").textContent = ch == null ? "–" : `${ch}%`;
     bat.className = "ubat " + (r.onBattery ? lvl + " drain" : lvl === "ok" ? "" : lvl);
     bat.querySelector("i").style.setProperty("--v", `${ch ?? 0}%`);
-    $u('[data-u="load"]').textContent = r.load != null ? `${r.load}%` : "–";
-    $u('[data-u="in"]').textContent = r.inVolt != null ? `${r.inVolt} V` : "–";
-    $u('[data-u="bat"]').textContent = r.battery + (r.temp != null ? ` · ${r.temp} °C` : "");
+    const parts = r.onBattery
+      ? [mins != null ? `about ${mins} min left` : "on battery", `for ${fmtDur(now - (r.since || now))}`, r.load != null && `load ${r.load}%`]
+      : [mins != null && `${mins} min runtime`, r.load != null && `load ${r.load}%`, r.inVolt != null && `${r.inVolt} V`];
+    l3.textContent = parts.filter(Boolean).join(" · ");
     const last = r.last;
-    $u('[data-u="last"]').textContent = r.onBattery ? "now" : last
-      ? `${fmtWhen(last.start)} · ${fmtDur(last.end - last.start)}${last.low != null ? ` · lowest ${last.low}%` : ""}` : "none recorded";
-    if (record && S.upsPrev[c.ups] !== undefined && S.upsPrev[c.ups] !== r.onBattery)
-      toast(r.onBattery ? `Power cut: ${c.it.name} is running on battery` : `Power is back: ${c.it.name} is on mains again`, {bad:r.onBattery, ms:9000});
-    if (record) S.upsPrev[c.ups] = r.onBattery;
+    l4.classList.toggle("hide", r.onBattery || !last);
+    if (last) l4.textContent = `Last power cut ${fmtWhen(last.start)} · ${fmtDur(last.end - last.start)}${last.low != null ? ` · lowest ${last.low}%` : ""}`;
+    el.title = `${w.it.name}: battery ${r.battery}${r.temp != null ? `, ${r.temp} °C` : ""}${last ? "" : " · no power cuts recorded yet"}`;
+    if (record && S.upsPrev[w.key] !== undefined && S.upsPrev[w.key] !== r.onBattery)
+      toast(r.onBattery ? `Power cut: ${w.it.name} is running on battery` : `Power is back: ${w.it.name} is on mains again`, {bad:r.onBattery, ms:9000});
+    if (record) S.upsPrev[w.key] = r.onBattery;
     const rank = !r.onBattery ? 0 : lvl === "bad" ? 2 : 1;
-    if (!worst || rank > worst.rank || (rank === worst.rank && (ch ?? 101) < (worst.r.charge ?? 101))) worst = {rank, r, c};
+    if (!worst || rank > worst.rank) worst = {rank, r, w};
   });
-  // header pill
-  const pill = $("#upsPill");
-  pill.classList.toggle("hide", !cards.length);
-  if (!cards.length) return;
   const r = worst?.r;
-  pill.classList.toggle("onbat", !!r?.onBattery && worst.rank === 1);
-  pill.classList.toggle("crit", !!r?.onBattery && worst.rank === 2);
-  const ch = r?.charge;
-  $("#upsPillFill").setAttribute("width", r?.ok && ch != null ? (21 * ch / 100).toFixed(1) : 0);
-  $("#upsPillFill").setAttribute("fill", !r?.onBattery ? "var(--up)" : worst.rank === 2 ? "var(--down)" : "var(--slow)");
-  $("#upsPillK").textContent = r?.onBattery ? "On battery" : "UPS";
-  $("#upsPillV").textContent = !r ? "–" : !r.ok ? "no answer" : r.onBattery ? `${ch ?? "?"}% · ${r.minutes ?? "?"} min` : `${ch ?? "?"}%`;
-  pill.title = worst ? `${worst.c.it.name}: ${r?.ok ? (r.onBattery ? "on battery" : "on mains") : "no answer"}` : "UPS";
   if (r?.ok && r.onBattery){
-    banner(worst.rank === 2 ? "err" : "warn", `<b>Power cut.</b> ${esc(worst.c.it.name)} is running on battery: ${ch ?? "?"}%`
+    banner(worst.rank === 2 ? "err" : "warn", `<b>Power cut.</b> ${esc(worst.w.it.name)} is running on battery: ${r.charge ?? "?"}%`
       + (r.minutes != null ? `, about ${r.minutes} min left` : "") + `. Your UPS shutdown tool decides when machines shut down.`);
     document.title = "(On battery) " + document.title.replace(/^\(On battery\) /, "");
   }
@@ -822,7 +832,7 @@ function applyStatus(results, record){
   const down = total - up;
   document.title = (down && Object.keys(results).length ? `(${down} down) ` : "") + (S.cfg.title || "Homelab");
   favicon(down && Object.keys(results).length ? "#f87171" : "#34d399");
-  document.querySelectorAll("#groups section").forEach(sec => {
+  document.querySelectorAll("#groups section[data-gi]").forEach(sec => {
     const cs = S.cards.filter(c => c.sec === sec && c.key), u = cs.filter(c => results[c.key]?.up).length;
     const el = sec.querySelector(".cnt"); if (el) el.textContent = cs.length ? `${u}/${cs.length}` : "";
   });
@@ -865,11 +875,27 @@ function consoleUrl(g){
     ? `${base}/?console=lxc&xtermjs=1&vmid=${g.id}&vmname=${encodeURIComponent(g.name)}&node=${node}&cmd=`
     : `${base}/?console=kvm&novnc=1&vmid=${g.id}&vmname=${encodeURIComponent(g.name)}&node=${node}&resize=off&cmd=`;
 }
-// Proxmox machines above or below your own services (page settings)
-function placePx(){
-  const groups = $("#groups"), px = $("#pxSection");
-  if ((S.cfg.pxPos || "top") === "bottom"){ if (groups.nextElementSibling !== px) groups.after(px); }
-  else if (px.nextElementSibling !== groups) groups.before(px);
+// The Proxmox section sits among your own sections; pxPos = how many of your sections come before it
+function pxIndex(){
+  const n = S.cfg.groups.length, p = S.cfg.pxPos;
+  if (p === "bottom") return n;
+  const i = Number.isInteger(p) ? p : 0;
+  return Math.max(0, Math.min(n, i));
+}
+function placePx(px = $("#pxSection")){
+  const main = $("#groups"), secs = [...main.querySelectorAll(":scope > section[data-gi]")], i = pxIndex();
+  if (i >= secs.length) main.appendChild(px); else main.insertBefore(px, secs[i]);
+  const gh = px.querySelector(".gh");
+  gh.querySelector(".gtools")?.remove();
+  if (S.editing){
+    const n = S.cfg.groups.length, t = document.createElement("div");
+    t.className = "gtools";
+    t.innerHTML = `<button class="ibtn" data-pxmove="-1" title="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
+      <button class="ibtn" data-pxmove="1" title="Move down" ${i >= n ? "disabled" : ""}>↓</button>`;
+    gh.insertBefore(t, gh.querySelector(".rule"));
+    t.querySelectorAll("[data-pxmove]").forEach(b => b.onclick = () =>
+      commit(c => { c.pxPos = Math.max(0, Math.min(c.groups.length, i + +b.dataset.pxmove)); }, "Proxmox moved"));
+  }
 }
 function meter(label, pct, text){
   return `<div class="meter"><div class="row"><span>${label}</span><b>${text}</b></div><div class="track"><i class="${pct > 85 ? "hot" : ""}" style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div></div>`;
@@ -991,7 +1017,7 @@ function filter(select = true){
   const q = $("#q").value.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
   let shown = 0;
   S.cards.forEach(c => { const ok = !words.length || words.every(w => c.text.includes(w)); c.el.classList.toggle("hidden", !ok); if (ok) shown++; });
-  document.querySelectorAll("#groups section").forEach(sec => sec.classList.toggle("hidden", !S.editing && !S.cards.some(c => c.sec === sec && !c.el.classList.contains("hidden"))));
+  document.querySelectorAll("#groups section[data-gi]").forEach(sec => sec.classList.toggle("hidden", !S.editing && !S.cards.some(c => c.sec === sec && !c.el.classList.contains("hidden"))));
   let pxShown = 0;
   for (const [, c] of S.pxCards){ const ok = !words.length || words.every(w => (c.el.dataset.text || "").includes(w)); c.el.classList.toggle("hidden", !ok); if (ok) pxShown++; }
   if (S.pxCards.size && words.length) $("#pxSection").classList.toggle("hidden", !pxShown);
@@ -1228,7 +1254,7 @@ $("#itemDel").onclick = () => { const {gi, ii} = editing; $("#dlgItem").close();
 /* ---------- page settings ---------- */
 $("#ebSettings").onclick = () => {
   F("sTitle").value = S.cfg.title || ""; F("sSub").value = S.cfg.subtitle || ""; F("sRefresh").value = S.cfg.refresh || 15;
-  F("sPxPos").value = S.cfg.pxPos === "bottom" ? "bottom" : "top";
+  F("sWidth").value = ["normal","wide","full"].includes(S.cfg.width) ? S.cfg.width : "wide";
   F("sAuto").checked = !!S.ver?.autoUpdate; F("sAuto").disabled = !S.ver?.repo;
   $("#setErr").classList.remove("show"); $("#dlgSettings").showModal();
 };
@@ -1240,7 +1266,7 @@ $("#setForm").onsubmit = async e => {
     try { await api("api/settings", {method:"POST", body:{autoUpdate:F("sAuto").checked}}); } catch (err){ toast(err.message, {bad:true}); }
     loadVersion();
   }
-  const ok = await commit(c => { c.title = F("sTitle").value.trim() || "Homelab"; c.subtitle = F("sSub").value.trim(); c.refresh = r; c.pxPos = F("sPxPos").value; }, "Settings saved");
+  const ok = await commit(c => { c.title = F("sTitle").value.trim() || "Homelab"; c.subtitle = F("sSub").value.trim(); c.refresh = r; c.width = F("sWidth").value; }, "Settings saved");
   if (ok) $("#dlgSettings").close();
 };
 

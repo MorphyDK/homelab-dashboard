@@ -61,14 +61,14 @@ See how many updates — and **security** updates — are waiting on each machin
 ### 🔁 Reboot when needed
 If a kernel or libc update needs it, the machine gets a **Reboot** button. Nothing ever reboots on its own.
 
-### ✏️ Edit in the browser
-Add, edit, delete and drag cards. Every save is validated and backed up.
+### ✏️ Arrange it your way
+Unlock with Edit, drag cards, move whole sections (Proxmox too) and lock again. Works on your phone too. Every save is validated and backed up.
 
 ### 🚀 Self-updating
 The dashboard updates itself from GitHub releases at night, with automatic rollback if anything fails.
 
-### 🔋 UPS on the dashboard
-Battery, runtime, load and input voltage straight from your UPS network card (SNMP). During a power cut the battery drains live, a banner appears, and every outage is logged.
+### 🔋 UPS at the top
+Battery, runtime, load and input voltage straight from your UPS network card (SNMP), in a slim panel next to the clock. During a power cut the battery drains live, a banner appears, and every outage is logged.
 
 </td>
 </tr>
@@ -110,17 +110,17 @@ Battery, runtime, load and input voltage straight from your UPS network card (SN
 
 <div align="center">
 <img src="docs/ups.png" alt="UPS card during a power cut" width="100%">
-<sub><b>During a power cut</b> — the top bar and the card turn amber, the battery drains live, and red when the battery gets low</sub>
+<sub><b>During a power cut</b> — the UPS panel at the top turns amber, the battery drains live, a banner appears, and it turns red when the battery gets low</sub>
 </div>
 
 <br>
 
-If your UPS has a network card (Eaton Network-M2/M3, APC Network Management Card, CyberPower RMCARD, …) the dashboard can show it as a card:
+If your UPS has a network card (Eaton Network-M2/M3, APC Network Management Card, CyberPower RMCARD, …) the dashboard shows it as a slim panel at the top of the page, between the title and the clock:
 
 - **Charge, runtime left, load, input voltage and battery state**, read every 10 seconds, also when nobody has the page open.
-- **A UPS pill in the top bar** that is always visible, and a **banner and a notification** when the power goes.
+- **Always visible at the top**, also on your phone, plus a **banner and a notification** when the power goes.
 - **Every power cut is logged**: when it started, how long it lasted and how low the battery went.
-- You place the card yourself, in any group, like your other services. Several UPSes are fine.
+- Several UPSes are fine: each gets its own panel.
 
 It uses the standard **UPS-MIB (RFC 1628)** over **SNMP v1/v2c**, which almost every UPS network card speaks. It is a tiny SNMP reader written in plain Python, so still zero dependencies.
 
@@ -406,11 +406,11 @@ Press **Edit** (top right). Now you can:
 
 - **+ Add** a card: name, address (e.g. `192.168.1.30:32400`), link, icon, group.
 - **Drag** cards around, or between groups.
-- Rename groups, change the page title and subtitle under **page settings**.
-- Choose whether the **Proxmox machines** are shown **above or below** your own services (page settings).
+- Move whole sections with **↑ ↓**, the **Proxmox section** included, so you decide what comes first.
+- Rename groups, change the page title, subtitle and **page width** (Normal, Wide, Full) under **page settings**.
 - Turn **“Update the dashboard automatically at night (from GitHub)”** on or off.
 
-Press **Done**. Every save is validated, and the last versions are kept in `/var/lib/homelab-dashboard/backups/`.
+Press **🔒 Lock** when you are done. Every save is validated, and the last versions are kept in `/var/lib/homelab-dashboard/backups/`.
 
 ### Step 8 · Add your UPS (optional)
 
@@ -419,7 +419,7 @@ Press **Done**. Every save is validated, and the last versions are kept in `/var
 3. Fill in the **IP of the UPS network card**, the **community** and the **SNMP version**. Port `161` is the default.
 4. Press **Test connection**. You should see the model, the charge and *on mains*. The name is filled in for you.
 5. Optionally put the card's web page in *Web page of the UPS card*, so clicking the card opens it.
-6. Press **Save**, and drag the card where you want it.
+6. Press **Save**. The UPS appears at the top of the page. In Edit mode it also shows as a small card in its group, so you can edit or delete it.
 
 The community is only shown to someone who is logged in. Visitors on your LAN see the UPS status, not the community.
 
