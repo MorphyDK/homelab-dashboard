@@ -334,6 +334,19 @@
   .pend.sec{background:rgba(248,113,113,.14);color:#fca5a5}
   .pend.ok{background:rgba(52,211,153,.1);color:var(--up);font-weight:500}
   .card.node.full{grid-column:1/-1}
+  .card.syn{cursor:default} a.card.syn{cursor:pointer}
+  .card.syn.crit{border-color:rgba(248,113,113,.55);box-shadow:0 0 0 1px rgba(248,113,113,.2),0 0 46px -14px rgba(248,113,113,.45)}
+  .sy-body{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:14px 26px;align-items:start}
+  .sy-pools{display:flex;flex-direction:column;gap:11px}
+  .sy-disks{display:flex;flex-wrap:wrap;gap:7px;align-content:flex-start}
+  .sydk{display:inline-flex;align-items:center;gap:6px;padding:5px 9px 5px 6px;border-radius:9px;font-family:var(--mono);font-size:12px;
+        background:rgba(52,211,153,.07);border:1px solid rgba(52,211,153,.18);color:var(--text)}
+  .sydk em{font-style:normal;color:var(--muted)}
+  .sydk.warn{background:rgba(251,191,36,.08);border-color:rgba(251,191,36,.3)} .sydk.warn em{color:var(--slow)}
+  .sydk.bad{background:rgba(248,113,113,.12);border-color:rgba(248,113,113,.45)} .sydk.bad em{color:#fca5a5}
+  .sydi{width:16px;height:16px;color:var(--up);display:inline-grid} .sydi svg{width:16px;height:16px}
+  .sydk.bad .sydi{color:var(--down)} .sydk.warn .sydi{color:var(--slow)}
+  @media (max-width:720px){ .sy-body{grid-template-columns:1fr} }
   .nwrap{display:flex;flex-direction:column;gap:14px}
   .nmain{display:flex;flex-direction:column;gap:14px;min-width:0}
   .nwrap.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px 34px;align-items:start}
@@ -550,7 +563,7 @@
 <dialog id="dlgItem"><form class="dlg" id="itemForm" novalidate>
   <h3 id="itemTitle">New service</h3>
   <p class="lead" id="itemLead">Fill in the address first and the IP and port are filled in for you.</p>
-  <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option></select></div>
+  <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option><option value="synology">Synology NAS (SNMP)</option></select></div>
   <div class="field"><label for="fName">Name *</label><input id="fName" maxlength="60" placeholder="e.g. Nextcloud"></div>
   <div class="field"><label for="fDesc">Description</label><input id="fDesc" maxlength="120" placeholder="e.g. CT 120 · file sync"></div>
   <div class="field"><label for="fUrl" id="fUrlLbl">Address (opened on click)</label><input id="fUrl" placeholder="https://192.168.1.10:8443"><div class="hint">Leave empty if the card should not be clickable.</div></div>
@@ -733,6 +746,7 @@ function renderGroups(animate){
     const grid = sec.querySelector(".cards");
     g.items.forEach((it, ii) => {
       if (it.type === "ups"){ if (S.editing) upsEditCard(it, gi, ii, grid, sec, g); return; }
+      if (it.type === "synology") return synCard(it, gi, ii, grid, sec, g);
       const link = !!it.url && !S.editing;
       const el = document.createElement(link ? "a" : "div");
       el.className = "card svc" + (animate ? " anim" : "");
@@ -774,6 +788,7 @@ function renderGroups(animate){
   renderUpsBox();
   applyStatus(S.results, false);
   applyUps(false);
+  applySyn(false);
   filter(false);
   footer();
 }
@@ -868,6 +883,74 @@ function applyUps(record){
   }
 }
 
+/* ---------- Synology (SNMP, read-only) ---------- */
+function synCard(it, gi, ii, grid, sec, g){
+  const link = !!it.url && !S.editing;
+  const el = document.createElement(link ? "a" : "div");
+  el.className = "card syn wide";
+  if (link){ el.href = it.url; el.target = "_blank"; el.rel = "noopener"; }
+  el.innerHTML = `
+    <div class="etools"><button class="ibtn" data-edit title="Edit">${SVG_EDIT}</button><button class="ibtn del" data-del title="Delete">${SVG_DEL}</button></div>
+    <div class="top">${iconHTML(it.icon || "synology", it.name)}
+      <div class="meta"><div class="name">${esc(it.name)}</div><div class="desc">${esc(it.desc || "")}</div><div class="addr">SNMP · ${esc(it.host)}</div></div>
+      <span class="ubadge">…</span></div>
+    <div class="pendrow sy-chips"></div>
+    <div class="sy-body"><div class="sy-pools"></div><div class="sy-disks"></div></div>`;
+  glow(el);
+  if (S.editing) wireDrag(el, gi, ii);
+  el.querySelector("[data-edit]").onclick = e => { e.preventDefault(); openItem(gi, ii); };
+  el.querySelector("[data-del]").onclick = e => { e.preventDefault(); delItem(gi, ii); };
+  if (S.editing) el.addEventListener("dblclick", () => openItem(gi, ii));
+  grid.appendChild(el);
+  S.cards.push({el, it, key:null, syn:upsKey(it), sec, text:`${it.name} ${it.desc || ""} ${it.host} synology nas ${g.name}`.toLowerCase()});
+}
+function synProblems(r){
+  const p = [];
+  if (r.status === "failed") p.push("System status: failed");
+  if (r.power === "failed") p.push("Power supply problem");
+  if (r.fans === "failed") p.push("Fan problem");
+  r.pools.filter(x => x.status !== "normal" && !/scrubbing|parity checking|syncing/.test(x.status)).forEach(x => p.push(`${x.name}: ${x.status}`));
+  r.disks.filter(d => d.status !== "normal" && d.status !== "initialized").forEach(d => p.push(`${d.name}: ${d.status}`));
+  return p;
+}
+function applySyn(record){
+  S.synPrev ||= {};
+  S.cards.filter(c => c.syn).forEach(c => {
+    const r = (S.ups || {})[c.syn], el = c.el, q = s2 => el.querySelector(s2), badge = q(".ubadge");
+    el.classList.remove("onbat", "crit"); el.classList.toggle("down", !!r && !r.ok);
+    if (!r){ badge.className = "ubadge"; badge.textContent = "…"; return; }
+    if (!r.ok){
+      badge.className = "ubadge bad"; badge.textContent = "NO ANSWER";
+      q(".sy-chips").innerHTML = `<span class="pend sec" title="${esc(r.error || "")}">${esc(r.error || "The Synology does not answer")}</span>`;
+      q(".sy-pools").innerHTML = q(".sy-disks").innerHTML = ""; return;
+    }
+    const probs = synProblems(r), busy = r.pools.some(x => /scrubbing|parity checking|syncing|repairing|expanding|migrating/.test(x.status));
+    const lvl = probs.length ? "bad" : (r.temp != null && r.temp >= 60) ? "warn" : "ok";
+    el.classList.toggle("crit", lvl === "bad");
+    badge.className = "ubadge " + lvl;
+    badge.textContent = lvl === "bad" ? "ATTENTION" : busy ? "BUSY" : "HEALTHY";
+    badge.title = probs.join("\n") || "Everything reports normal";
+    q(".sy-chips").innerHTML = [
+      `<span class="pend" title="${esc(r.model)}">${esc(r.dsm || r.model)}</span>`,
+      r.temp != null ? `<span class="pend ${r.temp >= 60 ? "warn" : ""}" title="System temperature">${r.temp} °C</span>` : "",
+      r.upgrade ? `<span class="pend warn" title="A DSM update is available. Install it in DSM: Control Panel → Update & Restore.">DSM update available</span>` : "",
+      ...probs.map(x => `<span class="pend sec">${esc(x)}</span>`)].join("");
+    q(".sy-pools").innerHTML = r.pools.filter(x => x.total).map(x => {
+      const pct = (x.total - x.free) / x.total * 100, lv = x.status !== "normal" && !/scrubbing|parity|syncing/.test(x.status) ? "bad" : stLevel(pct);
+      return `<div class="nst ${lv}" title="${esc(`${x.name} · ${x.status} · ${fmtSize(x.total - x.free)} of ${fmtSize(x.total)} used · ${fmtSize(x.free)} free`)}">
+        <span class="ni">${ICO[/volume/i.test(x.name) ? "drive" : "net"]}</span>
+        <div class="nsb"><div class="nsh"><b>${esc(x.name)}</b><span>${x.status !== "normal" ? esc(x.status) : `${fmtSize(x.total - x.free)} / ${fmtSize(x.total)}`}</span><em>${Math.round(pct)}%</em></div>
+        <div class="stbar"><i style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div></div></div>`; }).join("");
+    q(".sy-disks").innerHTML = r.disks.map(d => {
+      const bad = d.status !== "normal" && d.status !== "initialized", hot = d.temp != null && d.temp >= 50;
+      return `<span class="sydk ${bad ? "bad" : hot ? "warn" : "ok"}" title="${esc(`${d.name} · ${d.model} · ${d.status}${d.temp != null ? ` · ${d.temp} °C` : ""}`)}">
+        <span class="sydi">${ICO.hdd}</span>${esc(d.name.replace(/^Disk\s*/i, "#"))}<em>${bad ? esc(d.status) : d.temp != null ? `${d.temp}°` : "ok"}</em></span>`; }).join("");
+    if (record && S.synPrev[c.syn] !== undefined && S.synPrev[c.syn] !== lvl && (lvl === "bad" || S.synPrev[c.syn] === "bad"))
+      toast(lvl === "bad" ? `${c.it.name}: ${probs[0]}` : `${c.it.name} is healthy again`, {bad:lvl === "bad", ms:9000});
+    if (record) S.synPrev[c.syn] = lvl;
+  });
+}
+
 /* ---------- status ---------- */
 async function poll(){
   const tasks = [api("api/status").then(d => { S.results = d.results || {}; S.ups = d.ups || {}; return true; }).catch(() => false)];
@@ -879,6 +962,7 @@ async function poll(){
   } else if (!S.cfg._recovered) banner();
   applyStatus(S.results, ok || IS_FILE);
   applyUps(ok);
+  applySyn(ok);
   S.lastCheck = Date.now(); tick(); restartRing();
 }
 function fake(){
@@ -891,7 +975,7 @@ function applyStatus(results, record){
   const slow = S.cfg.slowMs || 150;
   let up = 0, total = 0, sum = 0, n = 0;
   S.cards.forEach(c => {
-    if (c.ups) return;
+    if (c.ups || c.syn) return;
     const f = c.el.querySelector(".foot");
     if (!c.key){ f.className = "foot"; return; }
     total++;
@@ -1397,9 +1481,9 @@ function openItem(gi, ii){
     editing = {gi, ii}; touched = {};
     const it = ii == null ? {name:"", desc:"", url:"", host:"", port:"", icon:""} : S.cfg.groups[gi].items[ii];
     $("#itemTitle").textContent = ii == null ? "New card" : `Edit ${it.name}`;
-    F("fType").value = it.type === "ups" ? "ups" : "svc"; F("fType").disabled = ii != null;
+    F("fType").value = ["ups", "synology"].includes(it.type) ? it.type : "svc"; F("fType").disabled = ii != null;
     F("fComm").value = it.community || ""; F("fSnmp").value = it.snmpVer === "1" ? "1" : "2c";
-    F("fComm").placeholder = ii != null && it.type === "ups" && !it.community ? "unchanged" : "public";
+    F("fComm").placeholder = ii != null && ["ups", "synology"].includes(it.type) && !it.community ? "unchanged" : "public";
     $("#upsTestRes").textContent = ""; $("#upsTestRes").className = "utest";
     F("fName").value = it.name; F("fDesc").value = it.desc || ""; F("fUrl").value = it.url || "";
     F("fHost").value = it.host || ""; F("fPort").value = it.host ? (it.port || "") : ""; F("fIcon").value = it.icon || "";
@@ -1411,25 +1495,32 @@ function openItem(gi, ii){
   });
 }
 function setItemType(){
-  const ups = F("fType").value === "ups";
-  $("#upsFields").classList.toggle("hide", !ups);
+  const t = F("fType").value, ups = t === "ups", syn = t === "synology", snmp = ups || syn;
+  $("#upsFields").classList.toggle("hide", !snmp);
   $("#itemLead").textContent = ups
     ? "The dashboard reads the UPS network card over SNMP every 10 seconds. It only reads, it never shuts anything down."
+    : syn ? "The dashboard reads the Synology over SNMP: health, temperature, disks and storage pools. Turn SNMP on in DSM first: Control Panel → Terminal & SNMP → SNMP. It only reads."
     : "Fill in the address first and the IP and port are filled in for you.";
-  $("#fHostLbl").textContent = ups ? "IP of the UPS network card *" : "IP / hostname (checked)";
-  $("#fUrlLbl").textContent = ups ? "Web page of the UPS card (opened on click)" : "Address (opened on click)";
-  F("fPort").placeholder = ups ? "161" : "8443";
-  F("fName").placeholder = ups ? "e.g. Eaton 5PX" : "e.g. Nextcloud";
+  $("#fHostLbl").textContent = ups ? "IP of the UPS network card *" : syn ? "IP of the Synology *" : "IP / hostname (checked)";
+  $("#fUrlLbl").textContent = ups ? "Web page of the UPS card (opened on click)" : syn ? "DSM web page (opened on click)" : "Address (opened on click)";
+  F("fPort").placeholder = snmp ? "161" : "8443";
+  F("fName").placeholder = ups ? "e.g. Eaton 5PX" : syn ? "e.g. Synology NAS" : "e.g. Nextcloud";
 }
 F("fType").addEventListener("change", setItemType);
 $("#upsTest").onclick = async () => {
   const res = $("#upsTestRes");
-  res.className = "utest"; res.textContent = "Asking the UPS…";
+  const syn = F("fType").value === "synology";
+  res.className = "utest"; res.textContent = syn ? "Asking the Synology…" : "Asking the UPS…";
   try {
     const d = await api("api/ups/test", {method:"POST", body:{host:F("fHost").value.trim(), port:parseInt(F("fPort").value, 10) || 161,
-                                                             community:F("fComm").value, snmpVer:F("fSnmp").value}});
+                                                             community:F("fComm").value, snmpVer:F("fSnmp").value, type:F("fType").value}});
     const u = d.ups;
     res.className = "utest ok";
+    if (syn){
+      res.textContent = `✓ ${u.model} · ${u.dsm || "DSM"} · system ${u.status} · ${u.disks.length} disks · ${u.pools.length} pools`;
+      if (!F("fName").value){ F("fName").value = `Synology ${u.model}`; iconPreview(); }
+      return;
+    }
     res.textContent = `✓ ${(u.model && u.maker && u.model.toLowerCase().startsWith(u.maker.toLowerCase()) ? u.model : [u.maker, u.model].filter(Boolean).join(" ")) || "UPS found"} · ${u.charge ?? "?"}% · ${u.onBattery ? "on battery" : "on mains"}`;
     if (!F("fName").value && u.model){ F("fName").value = u.model; iconPreview(); }
   } catch (err){ res.className = "utest bad"; res.textContent = err.message; }
@@ -1439,7 +1530,7 @@ F("fUrl").addEventListener("input", () => {
     const u = new URL(F("fUrl").value.trim());
     if (!/^https?:$/.test(u.protocol)) return;
     if (!touched.host) F("fHost").value = u.hostname;
-    if (F("fType").value === "ups") return;
+    if (["ups", "synology"].includes(F("fType").value)) return;
     if (!touched.port) F("fPort").value = u.port || (u.protocol === "https:" ? 443 : 80);
   } catch {}
 });
@@ -1455,7 +1546,8 @@ function iconPreview(){
 function validItem(it){
   if (!it.name) return it.type === "ups" ? "Give the UPS a name" : "Give the service a name";
   if (it.type === "ups" && !it.host) return "Enter the IP address of the UPS network card";
-  if (it.type === "ups" && it.community && !/^[\x21-\x7e]{1,64}$/.test(it.community)) return "The community may not contain spaces or special characters";
+  if (it.type === "synology" && !it.host) return "Enter the IP address of the Synology";
+  if (["ups", "synology"].includes(it.type) && it.community && !/^[\x21-\x7e]{1,64}$/.test(it.community)) return "The community may not contain spaces or special characters";
   if (it.url && !/^https?:\/\/\S+$/.test(it.url)) return "The address must start with http:// or https://";
   if (it.host && !/^[A-Za-z0-9.\-]{1,253}$/.test(it.host)) return "IP / hostname may only contain letters, digits, dots and hyphens";
   if (it.host && !(it.port >= 1 && it.port <= 65535)) return "The port must be a number between 1 and 65535";
@@ -1468,8 +1560,9 @@ $("#itemForm").onsubmit = async e => {
   const it = {name:F("fName").value.trim(), desc:F("fDesc").value.trim(), url:F("fUrl").value.trim(),
               host:F("fHost").value.trim(), port:parseInt(F("fPort").value, 10) || 0, icon:F("fIcon").value.trim().toLowerCase()};
   if (!it.icon) it.icon = guessIcon({name:it.name});
-  if (F("fType").value === "ups"){
-    Object.assign(it, {type:"ups", port:it.port || 161, community:F("fComm").value.trim(), snmpVer:F("fSnmp").value});
+  if (["ups", "synology"].includes(F("fType").value)){
+    Object.assign(it, {type:F("fType").value, port:it.port || 161, community:F("fComm").value.trim(), snmpVer:F("fSnmp").value});
+    if (it.type === "synology" && !F("fIcon").value.trim()) it.icon = "synology";
   }
   const bad = validItem(it);
   if (bad){ const el = $("#itemErr"); el.textContent = bad; el.classList.add("show"); return; }

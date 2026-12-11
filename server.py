@@ -228,7 +228,7 @@ def validate_services(data, old_comm=None):
             host = _text(it.get("host"), f"The host of {where}", 253)
             if host and not HOST_RE.match(host):
                 raise ValueError(f"The host of {where} must be an IP address or a hostname")
-            port = it.get("port") or (161 if it.get("type") == "ups" else 0)
+            port = it.get("port") or (161 if it.get("type") in ("ups", "synology") else 0)
             try:
                 port = int(port)
             except (TypeError, ValueError):
@@ -240,16 +240,16 @@ def validate_services(data, old_comm=None):
                 raise ValueError(f"The icon of {where} must be an icon name (e.g. plex) or an https address")
             item = {"name": name, "desc": _text(it.get("desc"), f"The description of {where}", 120),
                     "url": url, "host": host, "port": port if host else (port or 0), "icon": icon}
-            if it.get("type") == "ups":
+            if it.get("type") in ("ups", "synology"):
                 if not host:
-                    raise ValueError(f"{where} needs the IP address of the UPS network card")
+                    raise ValueError(f"{where} needs the IP address of the " + ("Synology" if it.get("type") == "synology" else "UPS network card"))
                 comm = it.get("community")
                 if comm in (None, ""):
                     comm = (old_comm or {}).get(f"{host}:{port or 161}", "")
                 comm = _text(comm, f"The SNMP community of {where}", 64) or "public"
                 if not re.match(r"^[\x21-\x7e]+$", comm):
                     raise ValueError(f"The SNMP community of {where} may not contain spaces or special characters")
-                item.update(type="ups", port=port or 161, community=comm,
+                item.update(type=it.get("type"), port=port or 161, community=comm,
                             snmpVer="1" if str(it.get("snmpVer")) == "1" else "2c")
             clean.append(item)
         out["groups"].append({"name": gname, "items": clean})
@@ -266,7 +266,7 @@ def _public_services(data, authed):
     out = json.loads(json.dumps(data))
     for g in out.get("groups", []):
         for it in g.get("items", []):
-            if it.get("type") == "ups":
+            if it.get("type") in ("ups", "synology"):
                 it["community"] = ""
     return out
 
@@ -365,12 +365,13 @@ def _oid_str(b):
     return ".".join(map(str, parts))
 
 
-def snmp_get(host, port, community, version, oids, timeout=2.0, retries=1):
-    """Returns {oid: value}. Values: int, str, or None (missing). Raises OSError on no answer."""
+def snmp_get(host, port, community, version, oids, timeout=2.0, retries=1, _pdu=0xA0, _list=False):
+    """Returns {oid: value}. Values: int, str, or None (missing). Raises OSError on no answer.
+    Only GET and GETNEXT (reading) are ever sent - there is no SET in this code."""
     ver = 0 if version == "1" else 1
     reqid = int.from_bytes(os.urandom(3), "big")
     binds = b"".join(_tlv(0x30, _ber_oid(o) + b"\x05\x00") for o in oids)
-    pdu = _tlv(0xA0, _ber_int(reqid) + _ber_int(0) + _ber_int(0) + _tlv(0x30, binds))
+    pdu = _tlv(_pdu, _ber_int(reqid) + _ber_int(0) + _ber_int(0) + _tlv(0x30, binds))
     msg = _tlv(0x30, _ber_int(ver) + _tlv(0x04, community.encode()) + pdu)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(timeout)
@@ -393,7 +394,7 @@ def snmp_get(host, port, community, version, oids, timeout=2.0, retries=1):
                     if err:
                         raise LookupError(err)
                     _, vbl, _ = _ber_read(pdu_b, j)
-                    out, k = {}, 0
+                    out, k = [], 0
                     while k < len(vbl):
                         _, vb, k = _ber_read(vbl, k)
                         _, ob, m = _ber_read(vb, 0)
@@ -405,12 +406,84 @@ def snmp_get(host, port, community, version, oids, timeout=2.0, retries=1):
                         elif vt == 0x04:
                             val = vv.decode("utf-8", "replace").strip("\x00 ").strip()
                         else:
-                            val = None                     # NULL / noSuchObject / noSuchInstance
-                        out[_oid_str(ob)] = val
-                    return out
+                            val = None                     # NULL / noSuchObject / noSuchInstance / endOfMibView
+                        out.append((_oid_str(ob), val, vt))
+                    return out if _list else {o: v for o, v, _ in out}
             except socket.timeout:
                 continue
     raise OSError("no answer (check IP, community and that SNMP is on)")
+
+
+def snmp_walk(host, port, community, version, base, limit=400):
+    """Reads a whole SNMP table with GETNEXT. Returns [(oid, value)] under `base`."""
+    out, oid = [], base
+    while len(out) < limit:
+        try:
+            got = snmp_get(host, port, community, version, [oid], _pdu=0xA1, _list=True)
+        except LookupError:                                # v1: noSuchName = end of the MIB
+            break
+        if not got:
+            break
+        nxt, val, vt = got[0]
+        if vt == 0x82 or not nxt.startswith(base + "."):
+            break
+        out.append((nxt, val))
+        oid = nxt
+    return out
+
+
+# ---------------------------------------------------------------- Synology NAS via SNMP (read-only, SYNOLOGY-*-MIB)
+_SYN = "1.3.6.1.4.1.6574."
+SYN_OIDS = {"status": _SYN + "1.1.0", "temp": _SYN + "1.2.0", "power": _SYN + "1.3.0",
+            "fan": _SYN + "1.4.1.0", "cpuFan": _SYN + "1.4.2.0", "model": _SYN + "1.5.1.0",
+            "dsm": _SYN + "1.5.3.0", "upgrade": _SYN + "1.5.4.0"}
+DISK_STATUS = {1: "normal", 2: "initialized", 3: "not initialized", 4: "system partition failed", 5: "crashed"}
+RAID_STATUS = {1: "normal", 2: "repairing", 3: "migrating", 4: "expanding", 5: "deleting", 6: "creating",
+               7: "raid syncing", 8: "raid parity checking", 9: "raid assembling", 10: "canceling",
+               11: "degraded", 12: "crashed", 13: "data scrubbing", 14: "raid deploying", 15: "raid undeploying",
+               16: "raid mount cache", 17: "raid unmount cache", 18: "raid expanding unfinished SHR",
+               19: "raid convert SHR to pool", 20: "raid migrate SHR1 to SHR2", 21: "raid unknown status"}
+
+
+def _table(rows, base):
+    """[(oid, val)] -> {index: {column: val}}"""
+    t = {}
+    for oid, val in rows:
+        rest = oid[len(base) + 1:].split(".")
+        if len(rest) >= 2:
+            t.setdefault(rest[1], {})[int(rest[0])] = val
+    return t
+
+
+def syno_read(host, port, community, version):
+    raw = {}
+    try:
+        raw = snmp_get(host, port, community, version, list(SYN_OIDS.values()))
+    except LookupError:                                     # v1: one missing OID fails all; ask one by one
+        for o in SYN_OIDS.values():
+            try:
+                raw.update(snmp_get(host, port, community, version, [o], retries=0))
+            except (LookupError, OSError):
+                raw[o] = None
+    v = {k: raw.get(o) for k, o in SYN_OIDS.items()}
+    if v["status"] is None and v["model"] is None:
+        raise OSError("this does not look like a Synology (no Synology SNMP data)")
+    dbase, rbase = _SYN + "2.1.1", _SYN + "3.1.1"
+    disks = _table(snmp_walk(host, port, community, version, dbase), dbase)
+    raids = _table(snmp_walk(host, port, community, version, rbase), rbase)
+    return {
+        "ok": True, "model": v["model"] or "Synology", "dsm": v["dsm"] or "", "temp": v["temp"],
+        "status": "normal" if v["status"] == 1 else "failed" if v["status"] == 2 else "unknown",
+        "power": "normal" if v["power"] in (1, None) else "failed",
+        "fans": "normal" if all(x in (1, None) for x in (v["fan"], v["cpuFan"])) else "failed",
+        "upgrade": v["upgrade"] == 1,
+        "disks": [{"name": str(c.get(2) or f"Disk {i}"), "model": str(c.get(3) or "").strip(),
+                   "status": DISK_STATUS.get(c.get(5), "unknown"), "temp": c.get(6)}
+                  for i, c in sorted(disks.items(), key=lambda x: int(x[0]))][:24],
+        "pools": [{"name": str(c.get(2) or f"Pool {i}"), "status": RAID_STATUS.get(c.get(3), "unknown"),
+                   "free": c.get(4), "total": c.get(5)}
+                  for i, c in sorted(raids.items(), key=lambda x: int(x[0]))][:12],
+    }
 
 
 def ups_read(host, port, community, version):
@@ -445,7 +518,7 @@ def _ups_targets():
     seen = {}
     for g in load_services().get("groups", []):
         for it in g.get("items", []):
-            if it.get("type") == "ups" and it.get("host"):
+            if it.get("type") in ("ups", "synology") and it.get("host"):
                 seen[f'{it["host"]}:{it.get("port") or 161}'] = it
     return seen
 
@@ -482,7 +555,10 @@ def ups_poll_once():
         key, it = item
         host, port = key.rsplit(":", 1)
         try:
-            return key, ups_read(host, int(port), it.get("community") or "public", it.get("snmpVer") or "2c")
+            read = syno_read if it.get("type") == "synology" else ups_read
+            r = read(host, int(port), it.get("community") or "public", it.get("snmpVer") or "2c")
+            r["kind"] = it.get("type")
+            return key, r
         except (OSError, ValueError, IndexError) as exc:
             return key, {"ok": False, "error": str(exc) or exc.__class__.__name__}
     results = {}
@@ -493,7 +569,8 @@ def ups_poll_once():
     with _ups_lock:
         for key, r in results.items():
             r["at"] = now
-            _ups_note(key, r, now)
+            if r.get("kind") != "synology":
+                _ups_note(key, r, now)
         _ups["data"] = results
 
 
@@ -512,7 +589,7 @@ def status():
             return _status_cache["data"]
         targets = sorted({(it["host"], int(it["port"]))
                           for g in load_services().get("groups", []) for it in g.get("items", [])
-                          if it.get("host") and it.get("port") and it.get("type") != "ups"})
+                          if it.get("host") and it.get("port") and it.get("type") not in ("ups", "synology")})
         results = {}
         if targets:
             with ThreadPoolExecutor(max_workers=min(32, len(targets))) as pool:
@@ -2516,7 +2593,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         try:
             old = {f'{it.get("host")}:{it.get("port") or 161}': it.get("community")
-                   for g in load_services().get("groups", []) for it in g.get("items", []) if it.get("type") == "ups"}
+                   for g in load_services().get("groups", []) for it in g.get("items", []) if it.get("type") in ("ups", "synology")}
             data = validate_services(self._body(), old)
             save_services(data)
             threading.Thread(target=ups_poll_once, daemon=True).start()
@@ -2595,11 +2672,12 @@ class Handler(SimpleHTTPRequestHandler):
                 comm = str(body.get("community") or "")
                 if not comm:
                     comm = next((it.get("community") for g in load_services().get("groups", []) for it in g.get("items", [])
-                                 if it.get("type") == "ups" and it.get("host") == host), None) or "public"
+                                 if it.get("type") in ("ups", "synology") and it.get("host") == host), None) or "public"
                 if len(comm) > 64:
                     return self._json({"error": "The community is too long"}, 400)
                 try:
-                    return self._json({"ok": True, "ups": ups_read(host, port, comm, "1" if str(body.get("snmpVer")) == "1" else "2c")})
+                    read = syno_read if body.get("type") == "synology" else ups_read
+                    return self._json({"ok": True, "ups": read(host, port, comm, "1" if str(body.get("snmpVer")) == "1" else "2c")})
                 except (OSError, ValueError, IndexError) as exc:
                     return self._json({"error": f"No answer from {host}: {exc}"}, 502)
             if path == "/api/guests/recheck":

@@ -64,6 +64,9 @@ Right inside the pve card: every Proxmox storage (local, local-lvm, PBS, NFS sha
 ### 🟧 Proxmox host updates
 The pve card shows how many updates are waiting for the **host itself**, and tells you when a new kernel is installed but the host still needs a **reboot** to use it. Read-only: you still update the host in Proxmox, the dashboard never touches it.
 
+### 🗄 Synology NAS
+A card for your Synology over SNMP: system health, DSM version and *update available*, temperature, every storage pool and volume with a fill bar, and every disk with its status and temperature. A crashed disk or a degraded pool turns the card red.
+
 ### 📱 An app on your phone
 Add it to your iPhone or Android home screen and it opens full screen with its own icon, like a real app.
 
@@ -419,6 +422,7 @@ If a guest is on a different VLAN or subnet than the dashboard, your router/fire
 | Dashboard IP | Guest | TCP **22** | SSH for check / update / reboot |
 | Dashboard IP | Proxmox host | TCP **8006** | Proxmox API |
 | Dashboard IP | UPS network card | UDP **161** | SNMP, only if you add a UPS card |
+| Dashboard IP | Synology | UDP **161** | SNMP, only if you add a Synology card |
 
 On UniFi for example: *Settings → Security → Firewall* with two rules between the two zones.
 
@@ -434,7 +438,15 @@ Press **Edit** (top right). Now you can:
 
 Press **🔒 Lock** when you are done. Every save is validated, and the last versions are kept in `/var/lib/homelab-dashboard/backups/`.
 
-### Step 8 · Add your UPS (optional)
+### Step 8 · Add your Synology (optional)
+
+1. In DSM: **Control Panel → Terminal & SNMP → SNMP** → tick **Enable SNMP service** and **SNMPv1, SNMPv2c service**, set a community (often `public`) → **Apply**.
+2. In the dashboard: **Edit → + Add card → Type: Synology NAS (SNMP)**.
+3. Fill in the **IP of the Synology**, the **community** and the **SNMP version**, press **Test connection**, then **Save**.
+
+Like the UPS, it only reads. Nothing is installed on the Synology.
+
+### Step 9 · Add your UPS (optional)
 
 1. On the UPS network card's own web page, make sure **SNMP is on** (v1 or v2c) with a **read-only community**, often `public`.
 2. In the dashboard: **Edit → + Add card → Type: UPS (network card, SNMP)**.
@@ -482,6 +494,7 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 | **Code on guests** | Script updates come only from GitHub at an exact release tag, never from the dashboard. |
 | **Package safety** | `upgrade` only: never removes packages, keeps your config files, respects holds, never reboots by itself. |
 | **Backups** | Read-only: the dashboard reads Proxmox's backup task logs with the same read-only token. It cannot start, change or delete a backup. |
+| **Synology** | SNMP GET/GETNEXT only (reading). The dashboard cannot change anything on the NAS. |
 | **UPS** | SNMP GET only (read-only community). There is no SET in the code, so the dashboard cannot change or switch off the UPS. |
 | **The dashboard service** | Runs as its own system user `dashboard` without a login shell. |
 
