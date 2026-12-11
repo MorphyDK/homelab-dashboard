@@ -302,7 +302,7 @@ bash homelab-dashboard-main/setup.sh
 You get a menu:
 
 ```text
-  MorphyDK Homelab Dashboard  setup v2.0.6 · dashboard
+  MorphyDK Homelab Dashboard  setup v2.x · dashboard
   ─────────────────────────────────────────────
   1) Install or update the dashboard
   2) Connect to Proxmox (API token)
