@@ -67,6 +67,9 @@ Add, edit, delete and drag cards. Every save is validated and backed up.
 ### 🚀 Self-updating
 The dashboard updates itself from GitHub releases at night, with automatic rollback if anything fails.
 
+### 🔋 UPS on the dashboard
+Battery, runtime, load and input voltage straight from your UPS network card (SNMP). During a power cut the battery drains live, a banner appears, and every outage is logged.
+
 </td>
 </tr>
 </table>
@@ -100,6 +103,29 @@ The dashboard updates itself from GitHub releases at night, with automatic rollb
 | <img src="docs/edit-mode.png" alt="Edit mode"> | <img src="docs/edit-dialog.png" alt="Edit dialog"> |
 
 </div>
+
+<br>
+
+## 🔋 UPS card
+
+<div align="center">
+<img src="docs/ups.png" alt="UPS card during a power cut" width="100%">
+<sub><b>During a power cut</b> — the top bar and the card turn amber, the battery drains live, and red when the battery gets low</sub>
+</div>
+
+<br>
+
+If your UPS has a network card (Eaton Network-M2/M3, APC Network Management Card, CyberPower RMCARD, …) the dashboard can show it as a card:
+
+- **Charge, runtime left, load, input voltage and battery state**, read every 10 seconds, also when nobody has the page open.
+- **A UPS pill in the top bar** that is always visible, and a **banner and a notification** when the power goes.
+- **Every power cut is logged**: when it started, how long it lasted and how low the battery went.
+- You place the card yourself, in any group, like your other services. Several UPSes are fine.
+
+It uses the standard **UPS-MIB (RFC 1628)** over **SNMP v1/v2c**, which almost every UPS network card speaks. It is a tiny SNMP reader written in plain Python, so still zero dependencies.
+
+> [!NOTE]
+> **The dashboard only reads the UPS. It never shuts anything down.** Keep using your shutdown tool (NUT, PVE-UPS, the UPS vendor's software) for that. The dashboard just shows you what is happening.
 
 <br>
 
@@ -370,6 +396,7 @@ If a guest is on a different VLAN or subnet than the dashboard, your router/fire
 | Guest | Dashboard IP | TCP **80** | To download the setup command (`/g`), only once |
 | Dashboard IP | Guest | TCP **22** | SSH for check / update / reboot |
 | Dashboard IP | Proxmox host | TCP **8006** | Proxmox API |
+| Dashboard IP | UPS network card | UDP **161** | SNMP, only if you add a UPS card |
 
 On UniFi for example: *Settings → Security → Firewall* with two rules between the two zones.
 
@@ -384,6 +411,17 @@ Press **Edit** (top right). Now you can:
 - Turn **“Update the dashboard automatically at night (from GitHub)”** on or off.
 
 Press **Done**. Every save is validated, and the last versions are kept in `/var/lib/homelab-dashboard/backups/`.
+
+### Step 8 · Add your UPS (optional)
+
+1. On the UPS network card's own web page, make sure **SNMP is on** (v1 or v2c) with a **read-only community**, often `public`.
+2. In the dashboard: **Edit → + Add card → Type: UPS (network card, SNMP)**.
+3. Fill in the **IP of the UPS network card**, the **community** and the **SNMP version**. Port `161` is the default.
+4. Press **Test connection**. You should see the model, the charge and *on mains*. The name is filled in for you.
+5. Optionally put the card's web page in *Web page of the UPS card*, so clicking the card opens it.
+6. Press **Save**, and drag the card where you want it.
+
+The community is only shown to someone who is logged in. Visitors on your LAN see the UPS status, not the community.
 
 <br>
 
@@ -421,6 +459,7 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 | **What runs on guests** | 5 fixed commands. No shell, no arbitrary commands, no file transfer. |
 | **Code on guests** | Script updates come only from GitHub at an exact release tag, never from the dashboard. |
 | **Package safety** | `upgrade` only: never removes packages, keeps your config files, respects holds, never reboots by itself. |
+| **UPS** | SNMP GET only (read-only community). There is no SET in the code, so the dashboard cannot change or switch off the UPS. |
 | **The dashboard service** | Runs as its own system user `dashboard` without a login shell. |
 
 > [!CAUTION]
@@ -469,6 +508,18 @@ Stopped machines are skipped, and a machine that can’t be reached fails with �
 </details>
 
 <details>
+<summary><b>Does the UPS card shut down my machines?</b></summary>
+<br>
+No. It only shows what the UPS reports. Shutting down is the job of NUT, PVE-UPS or your UPS vendor's software. Make sure only one of them is in charge, or that their timings are set deliberately.
+</details>
+
+<details>
+<summary><b>My UPS is on USB, not on the network</b></summary>
+<br>
+The UPS card reads network cards over SNMP. A USB UPS is usually read by NUT; support for reading a NUT server may come later.
+</details>
+
+<details>
 <summary><b>The Console button asks me to log in / shows 401</b></summary>
 <br>
 The console is Proxmox’s own. Log in to the Proxmox web UI in the same browser once, then the button works.
@@ -485,6 +536,7 @@ The console is Proxmox’s own. Log in to the Proxmox web UI in the same browser
 | **Command not found / no curl** | Use `wget -qO- http://<dashboard-ip>/g \| sh`, or `apt install curl`. |
 | **“Must be run as root”** | Use the command exactly as shown: `… \| sh` handles `sudo` by itself. |
 | **Guest shows `unreachable`** | Machine off, IP changed, or firewall. Press ⚙ on the card to fix the IP. |
+| **UPS card says “NO ANSWER”** | Is SNMP on at the network card, with v1/v2c and the right community? Is UDP 161 open from the dashboard? *Test connection* in the card dialog shows the error. |
 | **VM shows “IP unknown”** | Install `qemu-guest-agent` (see [Step 3](#step-3--create-the-read-only-proxmox-api-token)) or type the IP in *Set up updates*. |
 | **Proxmox section is empty / error** | Run `bash /opt/homelab-dashboard/setup.sh` → **4 Status**, then **2** to reconnect. Check the token’s permission on `/` with *Propagate*. |
 | **Certificate changed** | You renewed the Proxmox certificate? Run setup → **2** again to pin the new fingerprint. |
@@ -509,7 +561,7 @@ Logs: `journalctl -u homelab-dashboard -f` inside the dashboard container.
 | Path in the container | Contents |
 |---|---|
 | `/opt/homelab-dashboard` | Program files (replaced by updates) |
-| `/var/lib/homelab-dashboard` | Your data: `config.json`, `services.json`, password hash, token, SSH key, `backups/` (never touched by updates) |
+| `/var/lib/homelab-dashboard` | Your data: `config.json`, `services.json`, password hash, token, SSH key, `ups_events.json` (power cut log), `backups/` (never touched by updates) |
 
 <details>
 <summary><b>Publishing a new version (for maintainers and forks)</b></summary>

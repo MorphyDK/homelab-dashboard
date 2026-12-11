@@ -189,8 +189,9 @@ def _text(value, field, maxlen, required=False):
     return s
 
 
-def validate_services(data):
-    """Validates everything before it is saved. Error messages point at the service."""
+def validate_services(data, old_comm=None):
+    """Validates everything before it is saved. Error messages point at the service.
+    old_comm: {host:port: community} from the saved file, so an empty community keeps the old one."""
     if not isinstance(data, dict):
         raise ValueError("Invalid data")
     out = {
@@ -224,7 +225,7 @@ def validate_services(data):
             host = _text(it.get("host"), f"The host of {where}", 253)
             if host and not HOST_RE.match(host):
                 raise ValueError(f"The host of {where} must be an IP address or a hostname")
-            port = it.get("port") or 0
+            port = it.get("port") or (161 if it.get("type") == "ups" else 0)
             try:
                 port = int(port)
             except (TypeError, ValueError):
@@ -234,9 +235,33 @@ def validate_services(data):
             icon = _text(it.get("icon"), f"The icon of {where}", 300)
             if icon and not (ICON_RE.match(icon) or re.match(r"^https://[^\s\"'<>]+$", icon)):
                 raise ValueError(f"The icon of {where} must be an icon name (e.g. plex) or an https address")
-            clean.append({"name": name, "desc": _text(it.get("desc"), f"The description of {where}", 120),
-                          "url": url, "host": host, "port": port if host else (port or 0), "icon": icon})
+            item = {"name": name, "desc": _text(it.get("desc"), f"The description of {where}", 120),
+                    "url": url, "host": host, "port": port if host else (port or 0), "icon": icon}
+            if it.get("type") == "ups":
+                if not host:
+                    raise ValueError(f"{where} needs the IP address of the UPS network card")
+                comm = it.get("community")
+                if comm in (None, ""):
+                    comm = (old_comm or {}).get(f"{host}:{port or 161}", "")
+                comm = _text(comm, f"The SNMP community of {where}", 64) or "public"
+                if not re.match(r"^[\x21-\x7e]+$", comm):
+                    raise ValueError(f"The SNMP community of {where} may not contain spaces or special characters")
+                item.update(type="ups", port=port or 161, community=comm,
+                            snmpVer="1" if str(it.get("snmpVer")) == "1" else "2c")
+            clean.append(item)
         out["groups"].append({"name": gname, "items": clean})
+    return out
+
+
+def _public_services(data, authed):
+    """The SNMP community is only shown to someone who is logged in."""
+    if authed:
+        return data
+    out = json.loads(json.dumps(data))
+    for g in out.get("groups", []):
+        for it in g.get("items", []):
+            if it.get("type") == "ups":
+                it["community"] = ""
     return out
 
 
@@ -269,18 +294,226 @@ def tcp_check(target):
         return f"{host}:{port}", {"up": False, "ms": None, "error": exc.__class__.__name__}
 
 
+# ---------------------------------------------------------------- UPS via SNMP (read-only, RFC 1628 UPS-MIB)
+# A tiny SNMP v1/v2c GET client in plain Python. It only ever reads; there is no SET in this code.
+
+UPS_EVENTS = os.path.join(STATE, "ups_events.json")
+UPS_POLL = 10          # seconds between polls, also when nobody has the page open
+_UPS_BASE = "1.3.6.1.2.1.33.1."
+UPS_OIDS = {
+    "maker": _UPS_BASE + "1.1.0", "model": _UPS_BASE + "1.2.0",
+    "batStatus": _UPS_BASE + "2.1.0", "secOnBat": _UPS_BASE + "2.2.0",
+    "minutes": _UPS_BASE + "2.3.0", "charge": _UPS_BASE + "2.4.0", "temp": _UPS_BASE + "2.7.0",
+    "inVolt": _UPS_BASE + "3.3.1.3.1", "source": _UPS_BASE + "4.1.0",
+    "load": _UPS_BASE + "4.4.1.5.1", "alarms": _UPS_BASE + "6.1.0",
+}
+
+
+def _ber_len(n):
+    if n < 0x80:
+        return bytes([n])
+    b = n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return bytes([0x80 | len(b)]) + b
+
+
+def _tlv(tag, body):
+    return bytes([tag]) + _ber_len(len(body)) + body
+
+
+def _ber_int(v):
+    return _tlv(0x02, v.to_bytes(max(1, (v.bit_length() + 8) // 8), "big", signed=True))
+
+
+def _ber_oid(oid):
+    parts = [int(x) for x in oid.split(".")]
+    out = bytearray([parts[0] * 40 + parts[1]])
+    for p in parts[2:]:
+        chunk = [p & 0x7F]
+        p >>= 7
+        while p:
+            chunk.append(0x80 | (p & 0x7F))
+            p >>= 7
+        out += bytes(reversed(chunk))
+    return _tlv(0x06, bytes(out))
+
+
+def _ber_read(buf, i):
+    tag = buf[i]
+    n = buf[i + 1]
+    i += 2
+    if n & 0x80:
+        k = n & 0x7F
+        n = int.from_bytes(buf[i:i + k], "big")
+        i += k
+    return tag, buf[i:i + n], i + n
+
+
+def _oid_str(b):
+    parts = [b[0] // 40, b[0] % 40]
+    v = 0
+    for x in b[1:]:
+        v = (v << 7) | (x & 0x7F)
+        if not x & 0x80:
+            parts.append(v)
+            v = 0
+    return ".".join(map(str, parts))
+
+
+def snmp_get(host, port, community, version, oids, timeout=2.0, retries=1):
+    """Returns {oid: value}. Values: int, str, or None (missing). Raises OSError on no answer."""
+    ver = 0 if version == "1" else 1
+    reqid = int.from_bytes(os.urandom(3), "big")
+    binds = b"".join(_tlv(0x30, _ber_oid(o) + b"\x05\x00") for o in oids)
+    pdu = _tlv(0xA0, _ber_int(reqid) + _ber_int(0) + _ber_int(0) + _tlv(0x30, binds))
+    msg = _tlv(0x30, _ber_int(ver) + _tlv(0x04, community.encode()) + pdu)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect((host, port))
+        for _ in range(retries + 1):
+            sock.send(msg)
+            try:
+                while True:
+                    data = sock.recv(65535)
+                    _, body, _ = _ber_read(data, 0)
+                    _, _, i = _ber_read(body, 0)           # version
+                    _, _, i = _ber_read(body, i)           # community
+                    tag, pdu_b, _ = _ber_read(body, i)
+                    _, rid, j = _ber_read(pdu_b, 0)
+                    if int.from_bytes(rid, "big", signed=True) != reqid:
+                        continue                           # an old answer: wait for ours
+                    _, est, j = _ber_read(pdu_b, j)
+                    _, _, j = _ber_read(pdu_b, j)          # error index
+                    err = int.from_bytes(est, "big")
+                    if err:
+                        raise LookupError(err)
+                    _, vbl, _ = _ber_read(pdu_b, j)
+                    out, k = {}, 0
+                    while k < len(vbl):
+                        _, vb, k = _ber_read(vbl, k)
+                        _, ob, m = _ber_read(vb, 0)
+                        vt, vv, _ = _ber_read(vb, m)
+                        if vt == 0x02:
+                            val = int.from_bytes(vv, "big", signed=True) if vv else 0
+                        elif vt in (0x41, 0x42, 0x43, 0x46):
+                            val = int.from_bytes(vv, "big") if vv else 0
+                        elif vt == 0x04:
+                            val = vv.decode("utf-8", "replace").strip("\x00 ").strip()
+                        else:
+                            val = None                     # NULL / noSuchObject / noSuchInstance
+                        out[_oid_str(ob)] = val
+                    return out
+            except socket.timeout:
+                continue
+    raise OSError("no answer (check IP, community and that SNMP is on)")
+
+
+def ups_read(host, port, community, version):
+    oids = list(UPS_OIDS.values())
+    try:
+        raw = snmp_get(host, port, community, version, oids)
+    except LookupError:
+        raw = {}                                           # SNMP v1: one missing OID fails all; ask one by one
+        for o in oids:
+            try:
+                raw.update(snmp_get(host, port, community, version, [o], retries=0))
+            except (LookupError, OSError):
+                raw[o] = None
+    v = {k: raw.get(o) for k, o in UPS_OIDS.items()}
+    src = v["source"]
+    on_bat = src == 5 or bool(v["secOnBat"])
+    return {
+        "ok": True, "maker": v["maker"] or "", "model": v["model"] or "",
+        "charge": v["charge"], "minutes": v["minutes"], "load": v["load"],
+        "inVolt": v["inVolt"], "temp": v["temp"], "alarms": v["alarms"] or 0,
+        "battery": {1: "unknown", 2: "normal", 3: "low", 4: "depleted"}.get(v["batStatus"], "unknown"),
+        "source": {3: "mains", 4: "bypass", 5: "battery", 6: "boost", 7: "buck"}.get(src, "mains" if not on_bat else "battery"),
+        "onBattery": on_bat, "secOnBattery": v["secOnBat"] or 0,
+    }
+
+
+_ups = {"data": {}, "track": {}}
+_ups_lock = threading.Lock()
+
+
+def _ups_targets():
+    seen = {}
+    for g in load_services().get("groups", []):
+        for it in g.get("items", []):
+            if it.get("type") == "ups" and it.get("host"):
+                seen[f'{it["host"]}:{it.get("port") or 161}'] = it
+    return seen
+
+
+def _ups_events():
+    ev = read_json(UPS_EVENTS, {})
+    return ev if isinstance(ev, dict) else {}
+
+
+def _ups_note(key, r, now):
+    """Remembers power cuts: start, end, lowest charge. Kept in ups_events.json (last 20 per UPS)."""
+    tr = _ups["track"].setdefault(key, {})
+    if r.get("ok") and r["onBattery"]:
+        if not tr.get("start"):
+            tr.update(start=now - int(r.get("secOnBattery") or 0), low=r.get("charge"))
+        elif r.get("charge") is not None:
+            tr["low"] = min(x for x in (tr.get("low"), r["charge"]) if x is not None)
+        r["since"] = tr["start"]
+    elif r.get("ok") and tr.get("start"):
+        ev = _ups_events()
+        lst = ev.setdefault(key, [])
+        lst.append({"start": tr["start"], "end": now, "low": tr.get("low")})
+        ev[key] = lst[-20:]
+        write_json(UPS_EVENTS, ev, 0o644)
+        tr.clear()
+    last = (_ups_events().get(key) or [None])[-1]
+    if last:
+        r["last"] = last
+
+
+def ups_poll_once():
+    targets = _ups_targets()
+    def one(item):
+        key, it = item
+        host, port = key.rsplit(":", 1)
+        try:
+            return key, ups_read(host, int(port), it.get("community") or "public", it.get("snmpVer") or "2c")
+        except (OSError, ValueError, IndexError) as exc:
+            return key, {"ok": False, "error": str(exc) or exc.__class__.__name__}
+    results = {}
+    if targets:
+        with ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+            results = dict(pool.map(one, targets.items()))
+    now = int(time.time())
+    with _ups_lock:
+        for key, r in results.items():
+            r["at"] = now
+            _ups_note(key, r, now)
+        _ups["data"] = results
+
+
+def _ups_loop():
+    while True:
+        try:
+            ups_poll_once()
+        except Exception as exc:                            # never let the poller die
+            print(f"UPS poll failed: {exc}", file=sys.stderr, flush=True)
+        time.sleep(UPS_POLL)
+
+
 def status():
     with _status_lock:
         if _status_cache["data"] and time.time() - _status_cache["at"] < 5:
             return _status_cache["data"]
         targets = sorted({(it["host"], int(it["port"]))
                           for g in load_services().get("groups", []) for it in g.get("items", [])
-                          if it.get("host") and it.get("port")})
+                          if it.get("host") and it.get("port") and it.get("type") != "ups"})
         results = {}
         if targets:
             with ThreadPoolExecutor(max_workers=min(32, len(targets))) as pool:
                 results = dict(pool.map(tcp_check, targets))
-        data = {"checkedAt": int(time.time() * 1000), "results": results}
+        with _ups_lock:
+            ups = dict(_ups["data"])
+        data = {"checkedAt": int(time.time() * 1000), "results": results, "ups": ups}
         _status_cache.update(at=time.time(), data=data)
         return data
 
@@ -1047,7 +1280,7 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/status":
                 return self._json(status())
             if path == "/api/services":
-                return self._json(load_services())
+                return self._json(_public_services(load_services(), self._authed()))
             if path == "/api/proxmox":
                 return self._json(proxmox())
             if path == "/api/me":
@@ -1091,11 +1324,14 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._guard():
             return
         try:
-            data = validate_services(self._body())
+            old = {f'{it.get("host")}:{it.get("port") or 161}': it.get("community")
+                   for g in load_services().get("groups", []) for it in g.get("items", []) if it.get("type") == "ups"}
+            data = validate_services(self._body(), old)
             save_services(data)
+            threading.Thread(target=ups_poll_once, daemon=True).start()
             with _status_lock:
                 _status_cache["data"] = None
-            return self._json({"ok": True, "services": data})
+            return self._json({"ok": True, "services": _public_services(data, True)})
         except ValueError as exc:
             return self._json({"error": str(exc)}, 400)
 
@@ -1150,6 +1386,26 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/guests/check":
                 threading.Thread(target=check_pending, daemon=True).start()
                 return self._json({"ok": True})
+            if path == "/api/ups/test":
+                host = str(body.get("host", "")).strip()
+                if not HOST_RE.match(host):
+                    return self._json({"error": "Enter the IP address of the UPS network card"}, 400)
+                try:
+                    port = int(body.get("port") or 161)
+                except (TypeError, ValueError):
+                    port = 0
+                if not 1 <= port <= 65535:
+                    return self._json({"error": "The port must be between 1 and 65535"}, 400)
+                comm = str(body.get("community") or "")
+                if not comm:
+                    comm = next((it.get("community") for g in load_services().get("groups", []) for it in g.get("items", [])
+                                 if it.get("type") == "ups" and it.get("host") == host), None) or "public"
+                if len(comm) > 64:
+                    return self._json({"error": "The community is too long"}, 400)
+                try:
+                    return self._json({"ok": True, "ups": ups_read(host, port, comm, "1" if str(body.get("snmpVer")) == "1" else "2c")})
+                except (OSError, ValueError, IndexError) as exc:
+                    return self._json({"error": f"No answer from {host}: {exc}"}, 502)
             if path == "/api/guests/recheck":
                 recheck_versions(wait=True)
                 return self._json({"ok": True})
@@ -1270,6 +1526,7 @@ def main():
     server = ThreadingHTTPServer((args.bind, port), Handler)
     threading.Thread(target=_recheck_loop, daemon=True).start()
     threading.Thread(target=_check_loop, daemon=True).start()
+    threading.Thread(target=_ups_loop, daemon=True).start()
     server.daemon_threads = True
     print(f"MorphyDK Homelab v{version()} running on http://{args.bind}:{port}", flush=True)
     try:

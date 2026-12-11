@@ -348,6 +348,38 @@
   .empty{display:none;text-align:center;color:var(--muted);padding:60px 0}
   .empty.show{display:block}
 
+  /* UPS */
+  .hide{display:none!important}
+  .card.ups{cursor:default}
+  a.card.ups{cursor:pointer}
+  .ubadge{font-family:var(--mono);font-size:11px;font-weight:600;letter-spacing:.06em;padding:4px 8px;border-radius:7px;white-space:nowrap;align-self:flex-start;color:var(--muted);background:rgba(148,163,184,.1)}
+  .ubadge.ok{color:var(--up);background:rgba(52,211,153,.12)}
+  .ubadge.warn{color:var(--slow);background:rgba(251,191,36,.13)}
+  .ubadge.bad{color:var(--down);background:rgba(248,113,113,.14)}
+  .ubig{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:16px 0 4px}
+  .ubig .pct{font-family:var(--mono);font-size:30px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1}
+  .card.ups .rt{color:var(--muted);font-size:13px;margin-bottom:10px;min-height:18px}
+  .ubat{position:relative;height:28px;border:1.5px solid var(--line-2);border-radius:9px;padding:3px;margin-right:7px}
+  .ubat:after{content:"";position:absolute;right:-7px;top:8px;width:4px;height:9px;border-radius:0 3px 3px 0;background:var(--line-2)}
+  .ubat i{position:relative;display:block;height:100%;width:var(--v,0%);border-radius:6px;overflow:hidden;
+     background:linear-gradient(90deg,#10b981,#34d399);transition:width .9s ease,background .6s}
+  .ubat.warn i{background:linear-gradient(90deg,#d97706,#fbbf24)}
+  .ubat.bad i{background:linear-gradient(90deg,#dc2626,#f87171)}
+  .ubat.drain i:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(-45deg,rgba(255,255,255,.22) 0 7px,transparent 7px 14px);
+     background-size:20px 20px;animation:drain .9s linear infinite}
+  @keyframes drain{to{background-position:-20px 0}}
+  .urows{margin-top:12px;font-size:13px}
+  .urows div{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--line)}
+  .urows span{color:var(--muted)}
+  .urows b{font-family:var(--mono);font-weight:500;text-align:right}
+  .card.ups.onbat{border-color:rgba(251,191,36,.55);box-shadow:0 0 0 1px rgba(251,191,36,.2),0 0 46px -12px rgba(251,191,36,.45)}
+  .card.ups.crit{border-color:rgba(248,113,113,.6);box-shadow:0 0 0 1px rgba(248,113,113,.25),0 0 46px -12px rgba(248,113,113,.5)}
+  .pill.ups .batico{width:30px;height:16px}
+  .pill.ups.onbat{border-color:rgba(251,191,36,.6);animation:upsPulse 1.6s ease-in-out infinite}
+  .pill.ups.crit{border-color:rgba(248,113,113,.7)}
+  @keyframes upsPulse{50%{box-shadow:0 0 0 4px rgba(251,191,36,.15)}}
+  .utest{font-size:13px;margin-top:8px;min-height:18px;color:var(--muted)}
+  .utest.ok{color:var(--up)} .utest.bad{color:var(--down)}
   @media (max-width:900px){ .btn .lbl{display:none} .card.wide{grid-column:auto} .node .bigstats{grid-template-columns:1fr 1fr} }
   @media (max-width:720px){ header{grid-template-columns:1fr}.clock{text-align:left} .wrap{padding:28px 16px 120px} .kbd{display:none} }
   @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.card.anim{opacity:1}}
@@ -377,6 +409,9 @@
       <div><div class="k">Online</div><div class="v" id="online">–</div></div>
     </div>
     <div class="pill" title="Average response time"><div><div class="k">Response</div><div class="v" id="avg">–</div></div></div>
+    <div class="pill ups hide" id="upsPill" title="UPS">
+      <svg class="batico" viewBox="0 0 30 16"><rect x="1" y="1" width="25" height="14" rx="3" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-width="1.5"/><rect x="27" y="5" width="2.5" height="6" rx="1" fill="currentColor" fill-opacity=".5"/><rect id="upsPillFill" x="3" y="3" width="0" height="10" rx="1.5" fill="var(--up)"/></svg>
+      <div><div class="k" id="upsPillK">UPS</div><div class="v" id="upsPillV">–</div></div></div>
     <div class="pill refresh" id="refresh" title="Click to check now (R)">
       <svg class="ring" viewBox="0 0 22 22"><circle class="track" cx="11" cy="11" r="9"/><circle class="prog" id="prog" cx="11" cy="11" r="9"/></svg>
       <div><div class="k">Checked</div><div class="v" id="last" style="font-size:14px">–</div></div>
@@ -425,13 +460,23 @@
 <!-- service -->
 <dialog id="dlgItem"><form class="dlg" id="itemForm" novalidate>
   <h3 id="itemTitle">New service</h3>
-  <p class="lead">Fill in the address first and the IP and port are filled in for you.</p>
+  <p class="lead" id="itemLead">Fill in the address first and the IP and port are filled in for you.</p>
+  <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option></select></div>
   <div class="field"><label for="fName">Name *</label><input id="fName" maxlength="60" placeholder="e.g. Nextcloud"></div>
   <div class="field"><label for="fDesc">Description</label><input id="fDesc" maxlength="120" placeholder="e.g. CT 120 · file sync"></div>
-  <div class="field"><label for="fUrl">Address (opened on click)</label><input id="fUrl" placeholder="https://192.168.1.10:8443"><div class="hint">Leave empty if the card should not be clickable.</div></div>
+  <div class="field"><label for="fUrl" id="fUrlLbl">Address (opened on click)</label><input id="fUrl" placeholder="https://192.168.1.10:8443"><div class="hint">Leave empty if the card should not be clickable.</div></div>
   <div class="row2">
-    <div class="field"><label for="fHost">IP / hostname (checked)</label><input id="fHost" placeholder="192.168.1.10"></div>
+    <div class="field"><label for="fHost" id="fHostLbl">IP / hostname (checked)</label><input id="fHost" placeholder="192.168.1.10"></div>
     <div class="field"><label for="fPort">Port</label><input id="fPort" inputmode="numeric" placeholder="8443"></div>
+  </div>
+  <div id="upsFields" class="hide">
+    <div class="row2">
+      <div class="field"><label for="fComm">SNMP community</label><input id="fComm" maxlength="64" autocomplete="off" spellcheck="false" placeholder="public"></div>
+      <div class="field"><label for="fSnmp">SNMP version</label><select id="fSnmp"><option value="2c">v2c</option><option value="1">v1</option></select></div>
+    </div>
+    <div class="field" style="margin-top:-6px"><div class="hint">Read-only. Use the read-only community of the network card (often <code>public</code>). The dashboard only reads the UPS, it never shuts anything down.</div></div>
+    <button type="button" class="btn sm" id="upsTest">Test connection</button>
+    <div class="utest" id="upsTestRes" style="margin-bottom:14px"></div>
   </div>
   <div class="field"><label for="fIcon">Icon</label>
     <div class="iconrow"><div class="ico" id="fIconPrev"></div><input id="fIcon" placeholder="e.g. plex, synology, proxmox"></div>
@@ -584,6 +629,7 @@ function renderGroups(animate){
     sec.innerHTML = `<div class="gh">${head}<div class="rule"></div></div><div class="cards"></div>`;
     const grid = sec.querySelector(".cards");
     g.items.forEach((it, ii) => {
+      if (it.type === "ups") return upsCard(it, gi, ii, grid, sec, g, animate ? delay++ : -1);
       const link = !!it.url && !S.editing;
       const el = document.createElement(link ? "a" : "div");
       el.className = "card svc" + (animate ? " anim" : "");
@@ -606,7 +652,7 @@ function renderGroups(animate){
       S.cards.push({el, it, key, sec, text:`${it.name} ${it.desc||""} ${key||""} ${g.name}`.toLowerCase()});
     });
     const add = document.createElement("div");
-    add.className = "card add"; add.textContent = "+ Add service";
+    add.className = "card add"; add.textContent = "+ Add card";
     add.onclick = () => openItem(gi, null);
     grid.appendChild(add);
     if (S.editing){
@@ -622,13 +668,113 @@ function renderGroups(animate){
     main.appendChild(sec);
   });
   applyStatus(S.results, false);
+  applyUps(false);
   filter(false);
   footer();
 }
 
+/* ---------- UPS ---------- */
+const upsKey = it => `${it.host}:${it.port || 161}`;
+function upsCard(it, gi, ii, grid, sec, g, delay){
+  const link = !!it.url && !S.editing;
+  const el = document.createElement(link ? "a" : "div");
+  el.className = "card ups" + (delay >= 0 ? " anim" : "");
+  if (link){ el.href = it.url; el.target = "_blank"; el.rel = "noopener"; }
+  if (delay >= 0) el.style.animationDelay = `${delay * 30}ms`;
+  el.innerHTML = `
+    <div class="etools"><button class="ibtn" data-edit title="Edit">${SVG_EDIT}</button><button class="ibtn del" data-del title="Delete">${SVG_DEL}</button></div>
+    <div class="top">${iconHTML(it.icon, it.name)}
+      <div class="meta"><div class="name">${esc(it.name)}</div><div class="desc">${esc(it.desc)}</div><div class="addr">SNMP · ${esc(it.host)}</div></div>
+      ${it.url ? SVG_GO : ""}</div>
+    <div class="ubig"><span class="pct">–</span><span class="ubadge">…</span></div>
+    <div class="rt">waiting for the first reading…</div>
+    <div class="ubat"><i></i></div>
+    <div class="urows">
+      <div><span>Load</span><b data-u="load">–</b></div>
+      <div><span>Input</span><b data-u="in">–</b></div>
+      <div><span>Battery</span><b data-u="bat">–</b></div>
+      <div><span>Last power cut</span><b data-u="last">–</b></div>
+    </div>`;
+  glow(el);
+  if (S.editing) wireDrag(el, gi, ii);
+  el.querySelector("[data-edit]").onclick = e => { e.preventDefault(); openItem(gi, ii); };
+  el.querySelector("[data-del]").onclick = e => { e.preventDefault(); delItem(gi, ii); };
+  if (S.editing) el.addEventListener("dblclick", () => openItem(gi, ii));
+  grid.appendChild(el);
+  S.cards.push({el, it, key:null, ups:upsKey(it), sec, text:`${it.name} ${it.desc||""} ${it.host} ups ${g.name}`.toLowerCase()});
+}
+function fmtDur(s){ s = Math.max(0, Math.round(s)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s/60)}m ${s%60}s` : fmtUp(s); }
+function fmtWhen(t){
+  const d = new Date(t * 1000), today = new Date().toDateString() === d.toDateString();
+  return (today ? "today " : d.toLocaleDateString("en-GB", {day:"numeric", month:"short"}) + " ")
+    + d.toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"});
+}
+function upsLevel(r){
+  if (!r || !r.ok) return "bad";
+  if (!r.onBattery) return r.battery === "low" || r.battery === "depleted" ? "warn" : "ok";
+  return (r.charge != null && r.charge <= 30) || r.battery === "low" || r.battery === "depleted" ? "bad" : "warn";
+}
+function applyUps(record){
+  const cards = S.cards.filter(c => c.ups), now = Date.now() / 1000;
+  S.upsPrev ||= {};
+  let worst = null;
+  cards.forEach(c => {
+    const r = (S.ups || {})[c.ups], el = c.el, lvl = upsLevel(r);
+    const $u = sel => el.querySelector(sel), badge = $u(".ubadge"), bat = $u(".ubat");
+    el.classList.toggle("onbat", !!r?.ok && r.onBattery && lvl === "warn");
+    el.classList.toggle("crit", !!r?.ok && r.onBattery && lvl === "bad");
+    el.classList.toggle("down", !!r && !r.ok);
+    if (!r){ badge.className = "ubadge"; badge.textContent = "…"; return; }
+    if (!r.ok){
+      badge.className = "ubadge bad"; badge.textContent = "NO ANSWER";
+      $u(".pct").textContent = "–"; $u(".rt").textContent = r.error || "The UPS does not answer";
+      bat.className = "ubat"; bat.querySelector("i").style.setProperty("--v", "0%");
+      return;
+    }
+    const ch = r.charge ?? null, mins = r.minutes;
+    badge.className = "ubadge " + lvl;
+    badge.textContent = r.onBattery ? (lvl === "bad" ? "BATTERY LOW" : "ON BATTERY") : r.source === "bypass" ? "BYPASS" : "ON MAINS";
+    $u(".pct").textContent = ch == null ? "–" : `${ch}%`;
+    $u(".rt").textContent = r.onBattery
+      ? `${mins != null ? `about ${mins} min left` : "on battery"} · for ${fmtDur(now - (r.since || now))}`
+      : mins != null ? `${mins} min runtime` : "";
+    bat.className = "ubat " + (r.onBattery ? lvl + " drain" : lvl === "ok" ? "" : lvl);
+    bat.querySelector("i").style.setProperty("--v", `${ch ?? 0}%`);
+    $u('[data-u="load"]').textContent = r.load != null ? `${r.load}%` : "–";
+    $u('[data-u="in"]').textContent = r.inVolt != null ? `${r.inVolt} V` : "–";
+    $u('[data-u="bat"]').textContent = r.battery + (r.temp != null ? ` · ${r.temp} °C` : "");
+    const last = r.last;
+    $u('[data-u="last"]').textContent = r.onBattery ? "now" : last
+      ? `${fmtWhen(last.start)} · ${fmtDur(last.end - last.start)}${last.low != null ? ` · lowest ${last.low}%` : ""}` : "none recorded";
+    if (record && S.upsPrev[c.ups] !== undefined && S.upsPrev[c.ups] !== r.onBattery)
+      toast(r.onBattery ? `Power cut: ${c.it.name} is running on battery` : `Power is back: ${c.it.name} is on mains again`, {bad:r.onBattery, ms:9000});
+    if (record) S.upsPrev[c.ups] = r.onBattery;
+    const rank = !r.onBattery ? 0 : lvl === "bad" ? 2 : 1;
+    if (!worst || rank > worst.rank || (rank === worst.rank && (ch ?? 101) < (worst.r.charge ?? 101))) worst = {rank, r, c};
+  });
+  // header pill
+  const pill = $("#upsPill");
+  pill.classList.toggle("hide", !cards.length);
+  if (!cards.length) return;
+  const r = worst?.r;
+  pill.classList.toggle("onbat", !!r?.onBattery && worst.rank === 1);
+  pill.classList.toggle("crit", !!r?.onBattery && worst.rank === 2);
+  const ch = r?.charge;
+  $("#upsPillFill").setAttribute("width", r?.ok && ch != null ? (21 * ch / 100).toFixed(1) : 0);
+  $("#upsPillFill").setAttribute("fill", !r?.onBattery ? "var(--up)" : worst.rank === 2 ? "var(--down)" : "var(--slow)");
+  $("#upsPillK").textContent = r?.onBattery ? "On battery" : "UPS";
+  $("#upsPillV").textContent = !r ? "–" : !r.ok ? "no answer" : r.onBattery ? `${ch ?? "?"}% · ${r.minutes ?? "?"} min` : `${ch ?? "?"}%`;
+  pill.title = worst ? `${worst.c.it.name}: ${r?.ok ? (r.onBattery ? "on battery" : "on mains") : "no answer"}` : "UPS";
+  if (r?.ok && r.onBattery){
+    banner(worst.rank === 2 ? "err" : "warn", `<b>Power cut.</b> ${esc(worst.c.it.name)} is running on battery: ${ch ?? "?"}%`
+      + (r.minutes != null ? `, about ${r.minutes} min left` : "") + `. Your UPS shutdown tool decides when machines shut down.`);
+    document.title = "(On battery) " + document.title.replace(/^\(On battery\) /, "");
+  }
+}
+
 /* ---------- status ---------- */
 async function poll(){
-  const tasks = [api("api/status").then(d => { S.results = d.results || {}; return true; }).catch(() => false)];
+  const tasks = [api("api/status").then(d => { S.results = d.results || {}; S.ups = d.ups || {}; return true; }).catch(() => false)];
   if (!IS_FILE) tasks.push(api("api/proxmox").then(d => { S.px = d; renderPx(); }).catch(() => {}));
   const [ok] = await Promise.all(tasks);
   if (!ok){
@@ -636,6 +782,7 @@ async function poll(){
     else banner("err", "Cannot reach the dashboard server. Is it running? <code>systemctl status homelab-dashboard</code>");
   } else if (!S.cfg._recovered) banner();
   applyStatus(S.results, ok || IS_FILE);
+  applyUps(ok);
   S.lastCheck = Date.now(); tick(); restartRing();
 }
 function fake(){
@@ -648,6 +795,7 @@ function applyStatus(results, record){
   const slow = S.cfg.slowMs || 150;
   let up = 0, total = 0, sum = 0, n = 0;
   S.cards.forEach(c => {
+    if (c.ups) return;
     const f = c.el.querySelector(".foot");
     if (!c.key){ f.className = "foot"; return; }
     total++;
@@ -990,21 +1138,50 @@ function openItem(gi, ii){
   needAuth(() => {
     editing = {gi, ii}; touched = {};
     const it = ii == null ? {name:"", desc:"", url:"", host:"", port:"", icon:""} : S.cfg.groups[gi].items[ii];
-    $("#itemTitle").textContent = ii == null ? "New service" : `Edit ${it.name}`;
+    $("#itemTitle").textContent = ii == null ? "New card" : `Edit ${it.name}`;
+    F("fType").value = it.type === "ups" ? "ups" : "svc"; F("fType").disabled = ii != null;
+    F("fComm").value = it.community || ""; F("fSnmp").value = it.snmpVer === "1" ? "1" : "2c";
+    F("fComm").placeholder = ii != null && it.type === "ups" && !it.community ? "unchanged" : "public";
+    $("#upsTestRes").textContent = ""; $("#upsTestRes").className = "utest";
     F("fName").value = it.name; F("fDesc").value = it.desc || ""; F("fUrl").value = it.url || "";
     F("fHost").value = it.host || ""; F("fPort").value = it.host ? (it.port || "") : ""; F("fIcon").value = it.icon || "";
     touched.host = !!it.host; touched.port = !!it.host;
     F("fGroup").innerHTML = S.cfg.groups.map((g, i) => `<option value="${i}" ${i === gi ? "selected" : ""}>${esc(g.name)}</option>`).join("");
     $("#itemDel").style.display = ii == null ? "none" : "";
     $("#itemErr").classList.remove("show");
-    iconPreview(); $("#dlgItem").showModal(); F("fName").focus();
+    setItemType(); iconPreview(); $("#dlgItem").showModal(); F("fName").focus();
   });
 }
+function setItemType(){
+  const ups = F("fType").value === "ups";
+  $("#upsFields").classList.toggle("hide", !ups);
+  $("#itemLead").textContent = ups
+    ? "The dashboard reads the UPS network card over SNMP every 10 seconds. It only reads, it never shuts anything down."
+    : "Fill in the address first and the IP and port are filled in for you.";
+  $("#fHostLbl").textContent = ups ? "IP of the UPS network card *" : "IP / hostname (checked)";
+  $("#fUrlLbl").textContent = ups ? "Web page of the UPS card (opened on click)" : "Address (opened on click)";
+  F("fPort").placeholder = ups ? "161" : "8443";
+  F("fName").placeholder = ups ? "e.g. Eaton 5PX" : "e.g. Nextcloud";
+}
+F("fType").addEventListener("change", setItemType);
+$("#upsTest").onclick = async () => {
+  const res = $("#upsTestRes");
+  res.className = "utest"; res.textContent = "Asking the UPS…";
+  try {
+    const d = await api("api/ups/test", {method:"POST", body:{host:F("fHost").value.trim(), port:parseInt(F("fPort").value, 10) || 161,
+                                                             community:F("fComm").value, snmpVer:F("fSnmp").value}});
+    const u = d.ups;
+    res.className = "utest ok";
+    res.textContent = `✓ ${(u.model && u.maker && u.model.toLowerCase().startsWith(u.maker.toLowerCase()) ? u.model : [u.maker, u.model].filter(Boolean).join(" ")) || "UPS found"} · ${u.charge ?? "?"}% · ${u.onBattery ? "on battery" : "on mains"}`;
+    if (!F("fName").value && u.model){ F("fName").value = u.model; iconPreview(); }
+  } catch (err){ res.className = "utest bad"; res.textContent = err.message; }
+};
 F("fUrl").addEventListener("input", () => {
   try {
     const u = new URL(F("fUrl").value.trim());
     if (!/^https?:$/.test(u.protocol)) return;
     if (!touched.host) F("fHost").value = u.hostname;
+    if (F("fType").value === "ups") return;
     if (!touched.port) F("fPort").value = u.port || (u.protocol === "https:" ? 443 : 80);
   } catch {}
 });
@@ -1018,7 +1195,9 @@ function iconPreview(){
   F("fIconPrev").replaceWith(Object.assign(tmp.firstElementChild, {id:"fIconPrev"}));
 }
 function validItem(it){
-  if (!it.name) return "Give the service a name";
+  if (!it.name) return it.type === "ups" ? "Give the UPS a name" : "Give the service a name";
+  if (it.type === "ups" && !it.host) return "Enter the IP address of the UPS network card";
+  if (it.type === "ups" && it.community && !/^[\x21-\x7e]{1,64}$/.test(it.community)) return "The community may not contain spaces or special characters";
   if (it.url && !/^https?:\/\/\S+$/.test(it.url)) return "The address must start with http:// or https://";
   if (it.host && !/^[A-Za-z0-9.\-]{1,253}$/.test(it.host)) return "IP / hostname may only contain letters, digits, dots and hyphens";
   if (it.host && !(it.port >= 1 && it.port <= 65535)) return "The port must be a number between 1 and 65535";
@@ -1031,6 +1210,9 @@ $("#itemForm").onsubmit = async e => {
   const it = {name:F("fName").value.trim(), desc:F("fDesc").value.trim(), url:F("fUrl").value.trim(),
               host:F("fHost").value.trim(), port:parseInt(F("fPort").value, 10) || 0, icon:F("fIcon").value.trim().toLowerCase()};
   if (!it.icon) it.icon = guessIcon({name:it.name});
+  if (F("fType").value === "ups"){
+    Object.assign(it, {type:"ups", port:it.port || 161, community:F("fComm").value.trim(), snmpVer:F("fSnmp").value});
+  }
   const bad = validItem(it);
   if (bad){ const el = $("#itemErr"); el.textContent = bad; el.classList.add("show"); return; }
   const tg = +F("fGroup").value, {gi, ii} = editing;
