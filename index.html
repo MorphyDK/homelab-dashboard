@@ -265,6 +265,13 @@
   .drawer header h3{margin:0;font-size:18px;flex:1}
   .drawer .body{flex:1;overflow:auto;padding:20px 22px;display:flex;flex-direction:column;gap:16px}
   .drawer .body > *{flex-shrink:0}
+  /* home-screen app on iPhone: keep the header (and its ✕) below the clock/notch, and the end above the home bar */
+  @supports (padding:max(0px)){
+    .drawer header{padding-top:max(20px,calc(env(safe-area-inset-top) + 10px));padding-right:max(22px,calc(env(safe-area-inset-right) + 12px))}
+    .drawer .body{padding-bottom:max(20px,calc(env(safe-area-inset-bottom) + 16px))}
+  }
+  .drawer #drClose{width:40px;height:40px;font-size:18px}
+  .donehero .backbtn{margin-top:16px;width:100%;max-width:320px;justify-content:center}
   .plan{display:flex;flex-direction:column;gap:6px}
   .prow{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:11px;background:var(--panel);border:1px solid var(--line);font-size:14px}
   .prow .pid{font-family:var(--mono);font-size:12px;color:var(--dim);width:70px}
@@ -1864,7 +1871,9 @@ function renderJob(j){
         <div class="stat"><div class="sv">${s.upgraded}</div><div class="sk">packages</div></div>
         <div class="stat"><div class="sv">${mmss(secs)}</div><div class="sk">time</div></div>
         <div class="stat"><div class="sv">${s.skipped}</div><div class="sk">skipped</div></div></div>
-        ${s.reboot?.length ? `<div class="rbnote">⟳ Reboot recommended for <b>${s.reboot.map(esc).join(", ")}</b>. Use the <b>Reboot</b> buttons below whenever it suits you.</div>` : ""}` : ""}`;
+        ${s.reboot?.length ? `<div class="rbnote">⟳ Reboot recommended for <b>${s.reboot.map(esc).join(", ")}</b>. Use the <b>Reboot</b> buttons below whenever it suits you.</div>` : ""}` : ""}
+      <button class="btn primary backbtn" type="button">← Back to dashboard</button>`;
+    hero.querySelector(".backbtn").onclick = closeDrawer;
   }
 
   // one card per machine
