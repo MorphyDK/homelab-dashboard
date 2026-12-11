@@ -109,6 +109,26 @@
   .gh input.gname{background:var(--panel);border:1px solid var(--line-2);border-radius:9px;padding:6px 10px;font-size:13px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;width:260px;outline:none}
   .gh input.gname:focus{border-color:rgba(124,156,255,.6)}
   .gtools{display:flex;gap:6px}
+  /* collapsible sections */
+  .gtog{display:inline-grid;place-items:center;width:26px;height:26px;margin:0 -4px 0 -6px;border:0;border-radius:8px;background:none;color:var(--dim);cursor:pointer;padding:0}
+  .gtog:hover{background:rgba(255,255,255,.06);color:var(--text)}
+  .gtog svg{width:16px;height:16px;transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+  section.collapsed .gtog svg{transform:rotate(-90deg)}
+  .gh h2.tog{cursor:pointer} .gh h2.tog:hover{color:var(--text)}
+  .gbody{display:grid;grid-template-rows:1fr;transition:grid-template-rows .42s cubic-bezier(.2,.8,.2,1),opacity .3s}
+  .gin{min-height:0}
+  section.collapsed .gbody{grid-template-rows:0fr;opacity:0}
+  section.collapsed .gin,section.sliding .gin{overflow:hidden}
+  body.filtering section.collapsed .gbody{grid-template-rows:1fr;opacity:1}
+  body.filtering section.collapsed .gin{overflow:visible}
+  section.collapsed{margin-bottom:8px}
+  section{transition:margin-bottom .42s cubic-bezier(.2,.8,.2,1)}
+  .gh .cnt.bad{color:#fca5a5}
+  /* a card that just changed state gets a short ring */
+  .card.flipped{animation:flipUp 1.4s cubic-bezier(.2,.8,.2,1)}
+  .card.flipped.down{animation-name:flipDown}
+  @keyframes flipUp{0%{box-shadow:0 0 0 0 rgba(52,211,153,.55)}100%{box-shadow:0 0 0 14px rgba(52,211,153,0)}}
+  @keyframes flipDown{0%{box-shadow:0 0 0 0 rgba(248,113,113,.6)}100%{box-shadow:0 0 0 14px rgba(248,113,113,0)}}
   .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px;min-height:20px}
 
   .card{--mx:50%;--my:50%;position:relative;display:flex;flex-direction:column;gap:14px;padding:18px;border-radius:var(--radius);
@@ -415,7 +435,7 @@
   .sth em{margin-left:auto;font-style:normal;font-family:var(--mono);font-weight:600;font-size:15px}
   .st.warn .sth em{color:var(--slow)} .st.bad .sth em{color:var(--down)}
   .stbar{height:8px;border-radius:99px;background:rgba(255,255,255,.06);overflow:hidden}
-  .stbar i{display:block;height:100%;width:var(--v);border-radius:99px;background:linear-gradient(90deg,var(--accent),var(--accent-2))}
+  .stbar i{display:block;height:100%;width:var(--v);border-radius:99px;transition:width .8s cubic-bezier(.2,.8,.2,1);background:linear-gradient(90deg,var(--accent),var(--accent-2))}
   .st.warn .stbar i{background:linear-gradient(90deg,#d97706,#fbbf24)} .st.bad .stbar i{background:linear-gradient(90deg,#dc2626,#f87171)}
   .stt{margin-top:8px;color:var(--muted);font-size:12.5px;font-family:var(--mono)}
   .st.disks{grid-column:span 2}
@@ -515,7 +535,11 @@
   @supports (padding:max(0px)){ .wrap{padding-top:max(44px,calc(env(safe-area-inset-top) + 20px));padding-left:max(28px,env(safe-area-inset-left));padding-right:max(28px,env(safe-area-inset-right))} }
   @media (max-width:720px){ .wrap{padding-top:max(28px,calc(env(safe-area-inset-top) + 14px)) !important;padding-left:max(16px,env(safe-area-inset-left)) !important;padding-right:max(16px,env(safe-area-inset-right)) !important} .editbar{bottom:max(22px,calc(env(safe-area-inset-bottom) + 10px))} }
   @media (max-width:720px){ header{grid-template-columns:1fr;gap:18px}.clock{text-align:left} .editbar .info{display:none} .editbar{max-width:calc(100vw - 24px);flex-wrap:wrap;justify-content:center} .wrap{padding:28px 16px 120px} .kbd{display:none} }
-  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.card.anim{opacity:1}}
+  /* Animations off (Page settings, per device; default follows the system's "reduce motion") */
+  html.noanim *,html.noanim *::before,html.noanim *::after{animation:none!important;transition:none!important}
+  html.noanim .card.anim{opacity:1}
+  html.noanim .spin{animation:sp .8s linear infinite!important}
+  html.noanim .check circle,html.noanim .check path{stroke-dashoffset:0}
 </style>
 </head>
 <body>
@@ -568,9 +592,9 @@
   <div class="banner" id="banner"></div>
 
   <section id="pxSection" class="hidden">
-    <div class="gh"><h2 id="pxTitle">Proxmox</h2><span class="cnt" id="pxCnt"></span><div class="rule"></div></div>
-    <div class="cards" id="pxCards"></div>
-    <div class="stgrid" id="pxStore"></div>
+    <div class="gh"><button class="gtog" id="pxTog" aria-expanded="true" title="Fold away / open"></button><h2 id="pxTitle" class="tog">Proxmox</h2><span class="cnt" id="pxCnt"></span><div class="rule"></div></div>
+    <div class="gbody"><div class="gin"><div class="cards" id="pxCards"></div>
+    <div class="stgrid" id="pxStore"></div></div></div>
   </section>
 
   <main id="groups"></main>
@@ -638,6 +662,8 @@
     <div class="hint">Green within this time, amber up to three times as long, red after that.</div></div>
   <div class="field"><label for="sWidth">Page width</label><select id="sWidth"><option value="normal">Normal</option><option value="wide">Wide</option><option value="full">Full screen width</option></select>
     <div class="hint">Move the Proxmox section like any other section: unlock with Edit and use ↑ ↓.</div></div>
+  <div class="field"><label class="switch"><input type="checkbox" id="sAnim"> Animations</label>
+    <div class="hint">Smooth folding, cards that glide in and a short ring when something goes down or comes back. Saved on this device only.</div></div>
   <div class="field"><label class="switch"><input type="checkbox" id="sPrivate"> Require login to view the page</label>
     <div class="hint">Off: anyone on your network can look (only you can change things). On: everyone sees a login box first.</div></div>
   <div class="field"><label class="switch"><input type="checkbox" id="sAuto"> Update the dashboard automatically at night (from GitHub)</label></div>
@@ -765,6 +791,38 @@ const SVG_EDIT = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" st
 const SVG_DEL = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`;
 const SVG_GO = `<svg class="go" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M8 7h9v9"/></svg>`;
 
+/* ---------- animations: on unless switched off on this device (default follows "reduce motion") ---------- */
+function animOn(){
+  let v = null; try { v = localStorage.getItem("hd-anim"); } catch {}
+  return v ? v === "on" : !matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+function applyAnim(){ document.documentElement.classList.toggle("noanim", !animOn()); }
+applyAnim();
+
+/* ---------- folding sections away (remembered per device) ---------- */
+const CHEV = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`;
+const foldGet = () => { try { return new Set(JSON.parse(localStorage.getItem("hd-folded") || "[]")); } catch { return new Set(); } };
+const foldSet = set => { try { localStorage.setItem("hd-folded", JSON.stringify([...set])); } catch {} };
+function setFold(sec, key, closed, animate){
+  const tog = sec.querySelector(".gtog");
+  if (animate && !document.documentElement.classList.contains("noanim")){
+    sec.classList.add("sliding"); clearTimeout(sec._slide);
+    sec._slide = setTimeout(() => sec.classList.remove("sliding"), 450);
+  }
+  sec.classList.toggle("collapsed", closed);
+  if (tog){ tog.setAttribute("aria-expanded", String(!closed)); tog.title = closed ? "Open" : "Fold away"; }
+}
+function wireFold(sec, key){
+  const toggle = () => {
+    if (S.editing) return;
+    const set = foldGet(), closed = !sec.classList.contains("collapsed");
+    closed ? set.add(key) : set.delete(key); foldSet(set);
+    setFold(sec, key, closed, true);
+  };
+  sec.querySelector(".gtog").onclick = toggle;
+  sec.querySelector("h2.tog").onclick = toggle;
+  setFold(sec, key, !S.editing && foldGet().has(key), false);
+}
 function renderGroups(animate){
   const cfg = S.cfg;
   document.documentElement.style.setProperty("--maxw", {normal:"1320px", full:"none"}[cfg.width] || "1760px");
@@ -782,8 +840,9 @@ function renderGroups(animate){
            <button class="ibtn" data-gmove="-1" title="Move up" ${gi === 0 ? "disabled" : ""}>↑</button>
            <button class="ibtn" data-gmove="1" title="Move down" ${gi === cfg.groups.length-1 ? "disabled" : ""}>↓</button>
            <button class="ibtn del" data-gdel title="Delete group">${SVG_DEL}</button></div>`
-      : `<h2>${esc(g.name)}</h2><span class="cnt"></span>`;
-    sec.innerHTML = `<div class="gh">${head}<div class="rule"></div></div><div class="cards"></div>`;
+      : `<button class="gtog" aria-expanded="true" title="Fold away / open">${CHEV}</button><h2 class="tog">${esc(g.name)}</h2><span class="cnt"></span>`;
+    sec.innerHTML = `<div class="gh">${head}<div class="rule"></div></div><div class="gbody"><div class="gin"><div class="cards"></div></div></div>`;
+    if (!S.editing) wireFold(sec, "g:" + g.name);
     const grid = sec.querySelector(".cards");
     g.items.forEach((it, ii) => {
       if (it.type === "ups"){ if (S.editing) upsEditCard(it, gi, ii, grid, sec, g); return; }
@@ -826,6 +885,9 @@ function renderGroups(animate){
     main.appendChild(sec);
   });
   placePx(pxs);
+  if (!pxs._fold){ pxs._fold = true; pxs.querySelector(".gtog").innerHTML = CHEV; wireFold(pxs, "px"); }
+  else setFold(pxs, "px", !S.editing && foldGet().has("px"), false);
+  pxs.querySelector(".gtog").hidden = !!S.editing;
   renderUpsBox();
   applyStatus(S.results, false);
   applyUps(false);
@@ -1037,7 +1099,9 @@ function applyStatus(results, record){
     f.querySelector(".ms").textContent = r.up ? `${Math.round(r.ms)} ms` : "—";
     spark(f.querySelector(".spark"), h, st);
     if (record && !IS_FILE && S.prev[c.key] !== undefined && S.prev[c.key] !== r.up)
-      toast(`${c.it.name} is ${r.up ? "back up" : "down"}`, {bad:!r.up});
+    { toast(`${c.it.name} is ${r.up ? "back up" : "down"}`, {bad:!r.up});
+      c.el.classList.remove("flipped"); void c.el.offsetWidth; c.el.classList.add("flipped");
+      setTimeout(() => c.el.classList.remove("flipped"), 1500); }
     if (record) S.prev[c.key] = r.up;
   });
   $("#online").textContent = total ? `${up}/${total}` : "–";
@@ -1056,7 +1120,7 @@ function applyStatus(results, record){
   favicon(down && Object.keys(results).length ? "#f87171" : "#34d399");
   document.querySelectorAll("#groups section[data-gi]").forEach(sec => {
     const cs = S.cards.filter(c => c.sec === sec && c.key), u = cs.filter(c => results[c.key]?.up).length;
-    const el = sec.querySelector(".cnt"); if (el) el.textContent = cs.length ? `${u}/${cs.length}` : "";
+    const el = sec.querySelector(".cnt"); if (el){ el.textContent = cs.length ? `${u}/${cs.length}${u < cs.length ? " · " + (cs.length - u) + " down" : ""}` : ""; el.classList.toggle("bad", u < cs.length); }
   });
 }
 function spark(svg, h, st){
@@ -1383,6 +1447,7 @@ function filter(select = true){
   const q = $("#q").value.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
   let shown = 0;
   const downOnly = !!S.downOnly && !S.editing;
+  document.body.classList.toggle("filtering", !!words.length || downOnly);
   S.cards.forEach(c => {
     let ok = !words.length || words.every(w => c.text.includes(w));
     if (downOnly) ok = ok && !!c.key && !!S.results[c.key] && !S.results[c.key].up;
@@ -1647,6 +1712,7 @@ $("#ebSettings").onclick = () => {
   F("sWidth").value = ["normal","wide","full"].includes(S.cfg.width) ? S.cfg.width : "wide";
   F("sBk").value = String(bkFreshH());
   F("sPrivate").checked = !!S.me.private;
+  F("sAnim").checked = animOn();
   F("sAuto").checked = !!S.ver?.autoUpdate; F("sAuto").disabled = !S.ver?.repo;
   $("#setErr").classList.remove("show"); $("#dlgSettings").showModal();
 };
@@ -1657,6 +1723,10 @@ $("#setForm").onsubmit = async e => {
   if (S.ver && F("sAuto").checked !== S.ver.autoUpdate){
     try { await api("api/settings", {method:"POST", body:{autoUpdate:F("sAuto").checked}}); } catch (err){ toast(err.message, {bad:true}); }
     loadVersion();
+  }
+  if (F("sAnim").checked !== animOn()){
+    try { localStorage.setItem("hd-anim", F("sAnim").checked ? "on" : "off"); } catch {}
+    applyAnim();
   }
   if (F("sPrivate").checked !== !!S.me.private){
     try { await api("api/settings", {method:"POST", body:{private:F("sPrivate").checked}}); S.me.private = F("sPrivate").checked;

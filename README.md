@@ -83,7 +83,7 @@ Battery, runtime, load and input voltage straight from your UPS network card (SN
 Add it to your iPhone or Android home screen and it opens full screen with its own icon, like a real app.
 
 ### ✏️ Arrange it your way
-Unlock with Edit, drag cards, move whole sections (Proxmox too) and lock again. Works on your phone too. Every save is validated and backed up. Want it private? One switch makes everyone log in before they can even look.
+Unlock with Edit, drag cards, move whole sections (Proxmox too) and lock again. Works on your phone too. Every save is validated and backed up. Want it private? One switch makes everyone log in before they can even look. Fold away any section with one click (remembered per device), with smooth animations you can switch off.
 
 ### 🚀 Self-updating
 The dashboard updates itself from GitHub releases at night, with automatic rollback if anything fails.
