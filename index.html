@@ -538,7 +538,7 @@
   <p class="lead">The console is <b>Proxmox's own</b> web terminal. It only works when you are <b>logged in to Proxmox in this browser</b>.</p>
   <p class="lead" style="margin-top:-4px">If it says <code>Error 401: Authentication failed</code>, press <b>Log in to Proxmox</b>, log in there, and open the console again. A Proxmox login lasts about 2 hours when no Proxmox tab is open, so keeping a Proxmox tab open helps.</p>
   <div class="field" style="margin-top:4px"><label class="switch"><input type="checkbox" id="conHide"> Don't show this again</label></div>
-  <div class="btns"><a class="btn sm left" id="conLogin" target="_blank" rel="noopener">Log in to Proxmox ↗</a><button class="btn sm" value="no">Cancel</button><button class="btn sm primary" id="conOpen" value="open">Open console</button></div>
+  <div class="btns"><a class="btn sm left" id="conLogin" target="_blank" rel="noopener">Log in to Proxmox ↗</a><button class="btn sm" value="no">Cancel</button><button type="button" class="btn sm primary" id="conOpen">Open console</button></div>
 </form></dialog>
 
 <!-- confirm -->
@@ -910,11 +910,12 @@ function openConsole(g){
   const d = $("#dlgConsole");
   $("#conLogin").href = (S.px?.pveWeb || "").replace(/\/$/, "") + "/";
   $("#conHide").checked = false;
-  d.onclose = () => {
-    if ($("#conHide").checked){ try { localStorage.setItem("hd-console-hint", "off"); } catch {} }
-    if (d.returnValue === "open") go();
-  };
-  d.returnValue = ""; d.showModal();
+  const remember = () => { if ($("#conHide").checked){ try { localStorage.setItem("hd-console-hint", "off"); } catch {} } };
+  // The window must be opened directly in the click, otherwise Safari and others block it as a popup
+  $("#conOpen").onclick = () => { remember(); go(); d.close(); };
+  $("#conLogin").onclick = () => { remember(); };
+  d.onclose = null;
+  d.showModal();
 }
 function consoleUrl(g){
   const px = S.px, base = (px.pveWeb || "").replace(/\/$/, ""), node = encodeURIComponent(px.node?.name || "pve");
