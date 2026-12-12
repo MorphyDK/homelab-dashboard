@@ -810,21 +810,27 @@ async function renderTls(tested){
   let t; try { t = await api("api/tls"); } catch (e){ tlsErr(e.message); return; }
   const body = $("#tlsBody"), ready = t.state !== "off" && t.running, on = t.state === "on" && t.running;
   const step = (n, done, title, html) => `<div class="tstep ${done ? "done" : ""}"><div class="tn">${done ? "✓" : n}</div><b>${title}</b><div>${html}</div></div>`;
+  const caUrl = `http://${location.hostname}${S.me.httpPort && S.me.httpPort !== 80 ? ":" + S.me.httpPort : ""}/homelab-ca.crt`;
   const devices = `<details><summary>How to trust it on a Mac</summary><ol>
-      <li>Press <b>Download certificate</b>, then open the file from Downloads. Keychain Access opens.</li>
-      <li>Add it to the <b>System</b> keychain, then double-click the new <b>Dashboard CA</b> certificate.</li>
-      <li>Open <b>Trust</b> → set <b>When using this certificate</b> to <b>Always Trust</b>, close the window and confirm with your Mac password.</li>
-      <li>Quit the browser completely (Cmd+Q) and open it again.</li></ol></details>
+      <li>Press <b>Download certificate</b>. The file lands in <b>Downloads</b>.</li>
+      <li>Open <b>Keychain Access</b> (Cmd+Space → type <i>Keychain</i>). Click <b>login</b> on the left and <b>Certificates</b> at the top.</li>
+      <li>Menu bar: <b>File → Import Items…</b> → pick <b>Homelab-Dashboard-CA.crt</b> from Downloads. Don't choose <i>System Roots</i>: macOS won't let you change it.</li>
+      <li>Double-click the new <b>Dashboard CA</b> line → open <b>Trust</b> → set <b>When using this certificate</b> to <b>Always Trust</b>.</li>
+      <li>Close the window and type your Mac password. The line should now say <i>marked as trusted for this account</i> in blue.</li>
+      <li>Quit the browser completely (Cmd+Q) and open it again. Safari and Chrome both use this.</li></ol></details>
     <details><summary>How to trust it on an iPhone or iPad</summary><ol>
-      <li>Open this page in <b>Safari</b> (not the home-screen app) and press <b>Download certificate</b> → <b>Allow</b>.</li>
-      <li><b>Settings</b> → <b>Profile Downloaded</b> (near the top) → <b>Install</b>, and enter your passcode.</li>
-      <li><b>Settings → General → About → Certificate Trust Settings</b> → switch on the <b>Dashboard CA</b>.</li></ol></details>
+      <li>In <b>Safari</b> (not the home-screen app), open <code>${esc(caUrl)}</code> → <b>Allow</b> → <b>Close</b>.</li>
+      <li><b>Settings</b> → <b>Profile Downloaded</b> (right under your name) → <b>Install</b> → passcode → <b>Install</b>.</li>
+      <li><b>Easy to miss:</b> <b>Settings → General → About</b> → scroll to the bottom → <b>Certificate Trust Settings</b> → switch on the <b>Dashboard CA</b>. Without this switch the iPhone still shows a warning.</li>
+      <li>Swipe Safari away completely and open it again.</li></ol></details>
     <details><summary>How to trust it on Windows</summary><ol>
-      <li>Press <b>Download certificate</b> and open the file → <b>Install Certificate</b>.</li>
-      <li>Choose <b>Local Machine</b> → <b>Place all certificates in the following store</b> → <b>Trusted Root Certification Authorities</b> → Finish.</li>
-      <li>Close the browser completely and open it again.</li></ol></details>
+      <li>In Chrome or Edge, open <code>${esc(caUrl)}</code> and open the downloaded file → <b>Install Certificate…</b></li>
+      <li>Choose <b>Current User</b> → <b>Place all certificates in the following store</b> → <b>Browse…</b> → <b>Trusted Root Certification Authorities</b> → OK → Next → Finish → <b>Yes</b>.</li>
+      <li>Close the browser completely (all windows) and open it again.</li></ol></details>
     <details><summary>Android</summary><ol>
-      <li>Press <b>Download certificate</b>, then <b>Settings → Security → Encryption &amp; credentials → Install a certificate → CA certificate</b> and pick the file.</li></ol></details>`;
+      <li>Open <code>${esc(caUrl)}</code>, then <b>Settings → Security → Encryption &amp; credentials → Install a certificate → CA certificate</b> and pick the file.</li></ol></details>
+    <details><summary>Firefox</summary><ol>
+      <li>Firefox keeps its own list. Type <code>about:config</code> in the address bar, search for <code>security.enterprise_roots.enabled</code> and set it to <b>true</b>, so it uses the certificates you trusted above.</li></ol></details>`;
   const fp = t.caFingerprint ? `<div class="fp">Fingerprint: ${esc(t.caFingerprint)}</div>` : "";
   let html = "";
   if (on){

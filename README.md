@@ -565,6 +565,10 @@ Log in → **Edit → Page settings → HTTPS → Set up…** and follow the fou
 3. **Test this device.** The page checks that your browser trusts the certificate.
 4. **Turn on HTTPS.** Only possible after step 3 passed. From now on `http://` sends you on to `https://`.
 
+Two things people trip over:
+- **Mac:** import the certificate into the **login** keychain (Keychain Access → *File → Import Items…*), not *System Roots*, then set it to **Always Trust**.
+- **iPhone:** installing the profile is not enough. Also switch it on under **Settings → General → About → Certificate Trust Settings**.
+
 Afterwards, remove the dashboard from your iPhone home screen / Mac Dock and add it again from the new `https://` address. Machines you set up for updates keep using plain `http://` for their script, so nothing changes for them. The certificate renews itself; the stamp you trusted lasts 10 years.
 </details>
 
