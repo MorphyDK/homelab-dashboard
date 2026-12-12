@@ -64,6 +64,9 @@ If a kernel or libc update needs it, the machine gets a **Reboot** button. Nothi
 ### ⌨️ Console button
 Opens the built-in Proxmox web terminal (noVNC / xterm.js) for that exact guest.
 
+### 🔒 HTTPS in a few clicks
+Optional, off by default. The dashboard makes its own certificate, you trust it once per device, and you get the padlock. Plain `http://` keeps working until your own device has proved it trusts the certificate, so you can't lock yourself out.
+
 </td>
 <td width="50%" valign="top">
 
@@ -504,7 +507,7 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 | **The dashboard service** | Runs as its own system user `dashboard` without a login shell. |
 | **Self-update** | Runs as root, so it trusts nothing the web process can write: the GitHub repository comes from a root-owned file (`/etc/homelab-dashboard/update-repo`), code backups live in a root-only folder, and no symlinks are followed. The release tag must match `VERSION`. |
 | **Releases** | Not signed: whoever controls the GitHub account controls what gets installed. Protect it with **two-factor authentication**, or turn off automatic updates and update by hand. |
-| **Network** | Plain HTTP, no HTTPS yet. Fine on your own LAN, but your password crosses the network unencrypted. |
+| **Network** | Plain HTTP by default. Turn on **HTTPS** in Page settings and everything is encrypted. The dashboard's own certificate authority is *name-constrained*: it can only vouch for private IP addresses and the dashboard's own names, so even a stolen key could never impersonate another website. |
 
 > [!CAUTION]
 > **Worst case, honestly:** if someone took over the dashboard container, they could *read* status from Proxmox, and *run apt upgrade or reboot* on the guests you set up. They could **not** get a shell on a guest, install their own code, change Proxmox, or touch the host.
@@ -549,6 +552,27 @@ Every 6 hours, after every update run, and when you press <i>Check for updates n
 <summary><b>What happens if a machine is off during an update?</b></summary>
 <br>
 Stopped machines are skipped, and a machine that can’t be reached fails with “could not connect (SSH)”. Either way, the others continue, and the summary tells you what happened.
+</details>
+
+<details>
+<summary><b>How do I turn on HTTPS?</b></summary>
+<br>
+
+Log in → **Edit → Page settings → HTTPS → Set up…** and follow the four steps:
+
+1. **Create the certificate.** Nothing changes for `http://` yet.
+2. **Trust it on this device.** Download the certificate and follow the short guide for Mac, iPhone, Windows or Android. Do this once on every device you use.
+3. **Test this device.** The page checks that your browser trusts the certificate.
+4. **Turn on HTTPS.** Only possible after step 3 passed. From now on `http://` sends you on to `https://`.
+
+Afterwards, remove the dashboard from your iPhone home screen / Mac Dock and add it again from the new `https://` address. Machines you set up for updates keep using plain `http://` for their script, so nothing changes for them. The certificate renews itself; the stamp you trusted lasts 10 years.
+</details>
+
+<details>
+<summary><b>I turned on HTTPS and a device shows a big warning</b></summary>
+<br>
+
+That device doesn't trust the certificate yet. Either do step 2 on it (Page settings → HTTPS → Download certificate), or turn HTTPS off: in the dashboard container's console run `bash /opt/homelab-dashboard/setup.sh` and choose **5) Turn off HTTPS**. Plain `http://` works again straight away.
 </details>
 
 <details>

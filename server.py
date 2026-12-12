@@ -2485,6 +2485,212 @@ CSP = ("default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsaf
        "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 
 
+
+# ---------------------------------------------------------------- HTTPS (optional, off by default)
+#
+# The dashboard makes its own small certificate authority ("stamp") inside its own folder and signs a
+# certificate for itself. You trust the stamp once per device; after that browsers show the padlock.
+# Safety rules:
+#   * The stamp is name-constrained: it can only vouch for private IP addresses (10/8, 172.16/12, 192.168/16)
+#     and this machine's own names, so even a stolen stamp could never impersonate e.g. your bank.
+#   * HTTPS goes through three states in config.json "https": "off" -> "ready" (port 443 answers, nothing
+#     changes for http://) -> "on" (http:// visits are sent on to https://). The page only offers "on"
+#     after the device you are using has proved that it trusts the certificate.
+#   * Redirects are temporary (307), never cached, so turning HTTPS off always works.
+#   * Never redirected: localhost (self-update health check, setup.sh), the guest setup scripts and the stamp.
+#   * If anything fails, the dashboard keeps serving plain http:// as before.
+
+TLS_DIR = os.path.join(STATE, "tls")
+TLS = {"server": None, "ctx": None, "port": None, "error": "", "lock": threading.Lock()}
+TLS_PUBLIC = ("/g", "/guest.sh", "/homelab-ca.crt", "/tls-ping")
+
+
+def _tls_file(name):
+    return os.path.join(TLS_DIR, name)
+
+
+def tls_port(cfg=None):
+    cfg = cfg if cfg is not None else load_config()
+    try:
+        p = int(cfg.get("https_port") or 443)
+    except (TypeError, ValueError):
+        p = 443
+    return p if 1 <= p <= 65535 else 443
+
+
+def tls_names():
+    """The addresses this dashboard is reached on: its private IPv4 addresses and its own host name."""
+    ips = []
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=5).stdout
+        for tok in out.split():
+            if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", tok) and not tok.startswith("127."):
+                a, b = int(tok.split(".")[0]), int(tok.split(".")[1])
+                if a == 10 or (a == 172 and 16 <= b <= 31) or (a == 192 and b == 168):
+                    ips.append(tok)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    host = socket.gethostname().split(".")[0].lower()
+    names = [host, f"{host}.local", f"{host}.lan", f"{host}.home.arpa"] if re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", host) else []
+    return sorted(set(ips)), names
+
+
+def _openssl(*args):
+    r = subprocess.run(["openssl", *args], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout or "openssl failed").strip().splitlines()[-1][:300])
+    return r.stdout
+
+
+def tls_info():
+    """What the page shows about the certificate."""
+    info = {"ca": os.path.exists(_tls_file("ca.crt")), "cert": os.path.exists(_tls_file("server.crt"))}
+    try:
+        if info["ca"]:
+            fp = _openssl("x509", "-in", _tls_file("ca.crt"), "-noout", "-fingerprint", "-sha256")
+            info["caFingerprint"] = fp.strip().split("=", 1)[-1]
+        if info["cert"]:
+            end = _openssl("x509", "-in", _tls_file("server.crt"), "-noout", "-enddate").strip().split("=", 1)[-1]
+            info["validUntil"] = end
+            with open(_tls_file("server.json"), encoding="utf-8") as fh:
+                meta = json.load(fh)
+            info["ips"], info["names"] = meta.get("ips", []), meta.get("names", [])
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        pass
+    return info
+
+
+def tls_ensure():
+    """Create the stamp if missing, and (re)issue the server certificate when it is missing, has under
+    30 days left, or no longer covers this machine's addresses. Never replaces an existing stamp."""
+    import shutil, tempfile
+    if not shutil.which("openssl"):
+        raise RuntimeError("The tool 'openssl' is missing in the dashboard container. "
+                           "Run this in the container's console: apt install -y openssl")
+    os.makedirs(TLS_DIR, mode=0o700, exist_ok=True)
+    os.chmod(TLS_DIR, 0o700)
+    ips, names = tls_names()
+    if not ips:
+        raise RuntimeError("Could not find this dashboard's private IP address")
+    work = tempfile.mkdtemp(dir=TLS_DIR, prefix=".new-")
+    try:
+        if not (os.path.exists(_tls_file("ca.crt")) and os.path.exists(_tls_file("ca.key"))):
+            title = re.sub(r"[^A-Za-z0-9 .'’-]", "", str(load_services().get("title") or "Homelab"))[:40].strip() or "Homelab"
+            permitted = ["IP:10.0.0.0/255.0.0.0", "IP:172.16.0.0/255.240.0.0", "IP:192.168.0.0/255.255.0.0"]
+            permitted += [f"DNS:{n}" for n in names]
+            with open(os.path.join(work, "ca.cnf"), "w", encoding="utf-8") as fh:
+                fh.write("[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=v3\n"
+                         f"[dn]\nCN={title.replace('’', chr(39))} Dashboard CA\nO=Homelab Dashboard\n"
+                         "[v3]\nbasicConstraints=critical,CA:TRUE,pathlen:0\n"
+                         "keyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n"
+                         "nameConstraints=critical," + ",".join("permitted;" + x for x in permitted) + "\n")
+            _openssl("req", "-x509", "-new", "-nodes", "-newkey", "rsa:2048", "-sha256", "-days", "3650",
+                     "-keyout", os.path.join(work, "ca.key"), "-out", os.path.join(work, "ca.crt"),
+                     "-config", os.path.join(work, "ca.cnf"))
+            os.chmod(os.path.join(work, "ca.key"), 0o600)
+            os.replace(os.path.join(work, "ca.key"), _tls_file("ca.key"))
+            os.replace(os.path.join(work, "ca.crt"), _tls_file("ca.crt"))
+            for old in ("server.crt", "server.key", "server.json"):     # a new stamp needs a new certificate
+                try:
+                    os.remove(_tls_file(old))
+                except OSError:
+                    pass
+        # does the current certificate still fit?
+        fresh = False
+        try:
+            with open(_tls_file("server.json"), encoding="utf-8") as fh:
+                meta = json.load(fh)
+            ok_names = set(ips) <= set(meta.get("ips", [])) and set(names) <= set(meta.get("names", []))
+            r = subprocess.run(["openssl", "x509", "-in", _tls_file("server.crt"), "-noout", "-checkend", str(30 * 86400)],
+                               capture_output=True, timeout=30)
+            fresh = ok_names and r.returncode == 0 and os.path.exists(_tls_file("server.key"))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            fresh = False
+        if fresh:
+            return False
+        # Name constraints of the stamp: DNS names outside them would make the certificate invalid.
+        ca_text = _openssl("x509", "-in", _tls_file("ca.crt"), "-noout", "-text")
+        allowed = set(re.findall(r"DNS:([A-Za-z0-9.-]+)", ca_text))
+        names = [n for n in names if n in allowed]
+        san = ",".join([f"IP:{i}" for i in ips] + [f"DNS:{n}" for n in names])
+        with open(os.path.join(work, "server.cnf"), "w", encoding="utf-8") as fh:
+            fh.write("[v3]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
+                     f"extendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\nsubjectAltName={san}\n")
+        _openssl("req", "-new", "-nodes", "-newkey", "rsa:2048", "-sha256", "-subj", f"/CN={ips[0]}",
+                 "-keyout", os.path.join(work, "server.key"), "-out", os.path.join(work, "server.csr"))
+        _openssl("x509", "-req", "-in", os.path.join(work, "server.csr"), "-CA", _tls_file("ca.crt"),
+                 "-CAkey", _tls_file("ca.key"), "-set_serial", "0x" + secrets.token_hex(16), "-days", "397",
+                 "-sha256", "-extfile", os.path.join(work, "server.cnf"), "-extensions", "v3",
+                 "-out", os.path.join(work, "server.crt"))
+        _openssl("verify", "-CAfile", _tls_file("ca.crt"), os.path.join(work, "server.crt"))
+        os.chmod(os.path.join(work, "server.key"), 0o600)
+        with open(os.path.join(work, "server.json"), "w", encoding="utf-8") as fh:
+            json.dump({"ips": ips, "names": names}, fh)
+        for f in ("server.key", "server.crt", "server.json"):
+            os.replace(os.path.join(work, f), _tls_file(f))
+        return True
+    finally:
+        import shutil as _sh
+        _sh.rmtree(work, ignore_errors=True)
+
+
+def tls_state(cfg=None):
+    v = (cfg if cfg is not None else load_config()).get("https")
+    return v if v in ("ready", "on") else "off"
+
+
+def tls_start():
+    """Start (or refresh) the https listener. Raises RuntimeError with a readable reason."""
+    with TLS["lock"]:
+        changed = tls_ensure()
+        if TLS["server"]:
+            if changed:
+                TLS["ctx"].load_cert_chain(_tls_file("server.crt"), _tls_file("server.key"))
+            return
+        port = tls_port()
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(_tls_file("server.crt"), _tls_file("server.key"))
+        try:
+            srv = _QuietServer((BIND["addr"], port), TLSHandler)
+        except OSError as exc:
+            raise RuntimeError(f"Port {port} is not free: {exc.strerror or exc}")
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        TLS.update(server=srv, ctx=ctx, port=port, error="")
+        print(f"HTTPS listening on port {port}", flush=True)
+
+
+def _tls_boot():
+    if tls_state() == "off":
+        return
+    try:
+        tls_start()
+    except (RuntimeError, OSError, ssl.SSLError, subprocess.SubprocessError) as exc:
+        TLS["error"] = str(exc)
+        print(f"HTTPS not started, plain http only: {exc}", flush=True)
+
+
+def _tls_loop():
+    """Once a day: renew the certificate before it runs out (or when the IP address changed)."""
+    while True:
+        time.sleep(86400)
+        if tls_state() != "off" and TLS["server"]:
+            try:
+                tls_start()
+            except Exception as exc:          # keep serving the old certificate
+                TLS["error"] = f"Renewal failed: {exc}"
+
+
+class _QuietServer(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        pass                                  # failed TLS handshakes (untrusted devices) are normal noise
+
+
+BIND = {"addr": "0.0.0.0"}
+
+
 class Handler(SimpleHTTPRequestHandler):
     server_version = "HomelabDashboard"
     sys_version = ""
@@ -2498,8 +2704,48 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", self._csp())
         super().end_headers()
+
+    def _csp(self):
+        """Over http, the page may also talk to its own https:// address (to test a device's trust)."""
+        if TLS["server"] and not self._is_tls():
+            m = re.fullmatch(r"([A-Za-z0-9.\-]+)(:\d{1,5})?", self.headers.get("Host", "") or "")
+            if m:
+                port = TLS["port"]
+                origin = f"https://{m.group(1)}{'' if port == 443 else ':' + str(port)}"
+                return CSP.replace("connect-src 'self'", f"connect-src 'self' {origin}")
+        return CSP
+
+    # -- HTTPS helpers
+    def _is_tls(self):
+        return isinstance(self.connection, ssl.SSLSocket)
+
+    def _cookie_flags(self):
+        return "; Secure" if self._is_tls() else ""
+
+    def _redirect_https(self):
+        """When HTTPS is on, send http:// visits on to https:// (temporary redirect, never cached)."""
+        if self._is_tls() or not TLS["server"] or tls_state() != "on":
+            return False
+        if self.client_address[0] in ("127.0.0.1", "::1") or self.path.split("?")[0] in TLS_PUBLIC:
+            return False
+        host = self.headers.get("Host", "")
+        m = re.fullmatch(r"(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.\-]+)(:\d{1,5})?", host)
+        name = m.group(1) if m else self.connection.getsockname()[0]
+        port = TLS["port"]
+        url = f"https://{name}{'' if port == 443 else ':' + str(port)}{self.path if self.path.startswith('/') else '/'}"
+        self.send_response(307)
+        self.send_header("Location", url)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return True
+
+    def do_HEAD(self):
+        if self._redirect_https():
+            return
+        return super().do_HEAD()
 
     # -- helpers
     def _json(self, obj, code=200, cookie=None):
@@ -2544,7 +2790,25 @@ class Handler(SimpleHTTPRequestHandler):
 
     # -- GET
     def do_GET(self):
+        if self._redirect_https():
+            return
         path, q = self._path()
+        if path == "/tls-ping":                       # the page uses this to test if a device trusts the certificate
+            self.send_response(204); self.send_header("Cache-Control", "no-store"); self.end_headers(); return
+        if path == "/homelab-ca.crt":
+            try:
+                with open(_tls_file("ca.crt"), "rb") as fh:
+                    body = fh.read()
+            except OSError:
+                return self.send_error(404, "HTTPS has not been set up")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-x509-ca-cert")
+            self.send_header("Content-Disposition", 'attachment; filename="Homelab-Dashboard-CA.crt"')
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         try:
             if path.startswith("/api/"):
                 cfg = load_config()
@@ -2552,11 +2816,18 @@ class Handler(SimpleHTTPRequestHandler):
                 if path == "/api/me":
                     return self._json({"auth": self._authed(), "hasPassword": bool(cfg.get("password_hash")),
                                        "pve": pve_ready(cfg) if not locked else False, "private": bool(cfg.get("private")),
+                                       "httpPort": int(cfg.get("port") or 80),
                                        "title": "" if not locked else (load_services().get("title") or "Homelab")})
                 if path == "/api/version" and locked:
                     return self._json({"current": version()})   # the self-updater's health check needs this
                 if locked:
                     return self._json({"error": "You need to log in to view this dashboard", "private": True}, 401)
+            if path == "/api/tls":
+                if not self._authed():
+                    return self._json({"error": "You need to log in"}, 401)
+                return self._json({"state": tls_state(), "running": bool(TLS["server"]), "port": TLS["port"] or tls_port(),
+                                   "httpPort": int(load_config().get("port") or 80),
+                                   "error": TLS["error"], "secure": self._is_tls(), **tls_info()})
             if path == "/api/status":
                 return self._json(status())
             if path == "/api/services":
@@ -2606,6 +2877,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     # -- POST/PUT
     def do_PUT(self):
+        if self._redirect_https():
+            return
         path, _ = self._path()
         if path != "/api/services":
             return self.send_error(404)
@@ -2624,6 +2897,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"error": str(exc)}, 400)
 
     def do_POST(self):
+        if self._redirect_https():
+            return
         path, _ = self._path()
         ip = self.client_address[0]
         try:
@@ -2637,16 +2912,39 @@ class Handler(SimpleHTTPRequestHandler):
                 if cfg.get("password_hash") and check_password(pw, cfg["password_hash"]):
                     login_ok(ip)
                     cookie = (f"{COOKIE}={make_session(cfg)}; Path=/; HttpOnly; SameSite=Strict; "
-                              f"Max-Age={SESSION_DAYS * 86400}")
+                              f"Max-Age={SESSION_DAYS * 86400}{self._cookie_flags()}")
                     return self._json({"ok": True}, cookie=cookie)
                 login_failed(ip)
                 time.sleep(0.8)
                 return self._json({"error": "Wrong password"}, 401)
             if path == "/api/logout":
-                return self._json({"ok": True}, cookie=f"{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
+                return self._json({"ok": True}, cookie=f"{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{self._cookie_flags()}")
             if not self._guard():
                 return
             body = self._body()
+            if path == "/api/tls":
+                action = body.get("action")
+                with _file_lock:
+                    cfg = load_config()
+                if action == "prepare":
+                    try:
+                        tls_start()
+                    except (RuntimeError, OSError, ssl.SSLError, subprocess.SubprocessError) as exc:
+                        TLS["error"] = str(exc)
+                        return self._json({"error": str(exc)}, 400)
+                    if tls_state(cfg) == "off":
+                        cfg["https"] = "ready"
+                elif action == "on":
+                    if not TLS["server"]:
+                        return self._json({"error": "HTTPS is not running yet - create the certificate first"}, 400)
+                    cfg["https"] = "on"
+                elif action == "off":
+                    cfg["https"] = "ready" if TLS["server"] else "off"
+                else:
+                    return self._json({"error": "Unknown action"}, 400)
+                with _file_lock:
+                    fresh = load_config(); fresh["https"] = cfg["https"]; write_json(CONFIG, fresh, 0o600)
+                return self._json({"ok": True, "state": cfg["https"]})
             if path == "/api/update":
                 ids = body.get("ids") or []
                 if not isinstance(ids, list) or not all(re.fullmatch(r"\d{1,9}", str(i)) for i in ids) or len(ids) > 200:
@@ -2738,6 +3036,17 @@ class Handler(SimpleHTTPRequestHandler):
 
 # ---------------------------------------------------------------- command line
 
+class TLSHandler(Handler):
+    """Same pages as Handler, over https. The TLS handshake runs here (in the request's own thread),
+    so a slow or untrusting client can never hold up the others."""
+    timeout = 60
+
+    def setup(self):
+        self.request.settimeout(15)
+        self.request.do_handshake()
+        super().setup()
+
+
 def cli_set_password():
     pw = sys.stdin.readline().rstrip("\n")
     if len(pw) < 8:
@@ -2804,6 +3113,7 @@ def main():
     ap.add_argument("--github-repo"); ap.add_argument("--port-cfg")
     ap.add_argument("--validate", metavar="FILE", help="validate a services.json")
     ap.add_argument("--pve-connect", action="store_true", help="connect to Proxmox (reads from stdin)")
+    ap.add_argument("--https-off", action="store_true", help="turn HTTPS off (if you are locked out)")
     args = ap.parse_args()
 
     if args.set_password:
@@ -2812,6 +3122,11 @@ def main():
         return cli_init_config(args)
     if args.pve_connect:
         return cli_pve_connect()
+    if args.https_off:
+        with _file_lock:
+            cfg = load_config(); cfg["https"] = "off"; write_json(CONFIG, cfg, 0o600)
+        print("HTTPS is off - plain http:// again after the dashboard restarts")
+        return
     if args.validate:
         try:
             validate_services(read_json(args.validate, None))
@@ -2822,6 +3137,9 @@ def main():
 
     port = args.port or int(load_config().get("port") or os.environ.get("PORT", 8080))
     server = ThreadingHTTPServer((args.bind, port), Handler)
+    BIND["addr"] = args.bind
+    _tls_boot()
+    threading.Thread(target=_tls_loop, daemon=True).start()
     threading.Thread(target=_recheck_loop, daemon=True).start()
     threading.Thread(target=_check_loop, daemon=True).start()
     threading.Thread(target=_ups_loop, daemon=True).start()

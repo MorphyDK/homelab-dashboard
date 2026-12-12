@@ -241,6 +241,13 @@ if px.get("guests"):
 EOF
 }
 
+do_https_off() {
+  installed || { err "The dashboard is not installed"; return; }
+  python3 "$APP/server.py" --https-off >/dev/null && systemctl restart homelab-dashboard \
+    && ok "HTTPS is off. Open http://$(hostname -I | awk '{print $1}')$( [[ "$(port)" == 80 ]] || echo ":$(port)" ) again" \
+    || err "Could not turn HTTPS off"
+}
+
 # ------------------------------------------------------------------ menu
 
 while true; do
@@ -251,6 +258,7 @@ while true; do
   echo -e "  ${B}2${N}) Connect to Proxmox (API token)"
   echo -e "  ${B}3${N}) Change password"
   echo -e "  ${B}4${N}) Status"
+  echo -e "  ${B}5${N}) Turn off HTTPS ${D}(if the page won't open)${N}"
   echo -e "  ${B}q${N}) Quit"
   echo
   read -rp "$(echo -e "  ${C}Choose:${N} ")" choice
@@ -259,6 +267,7 @@ while true; do
     2) do_connect; pause ;;
     3) do_password; pause ;;
     4) do_status; pause ;;
+    5) do_https_off; pause ;;
     q|Q) echo; exit 0 ;;
   esac
 done

@@ -221,6 +221,19 @@
   dialog[open]{animation:pop .25s cubic-bezier(.2,.8,.2,1)}
   @keyframes pop{from{opacity:0;transform:translateY(10px) scale(.97)}}
   .dlg{padding:24px}
+  .tlsrow{display:flex;align-items:center;gap:12px}
+  .tlsst{flex:1;font-size:14px;color:var(--muted)} .tlsst.on{color:#6ee7b7} .tlsst.bad{color:#fca5a5}
+  #dlgTls .dlg{max-width:560px}
+  .tstep{display:grid;grid-template-columns:30px 1fr;gap:4px 12px;padding:14px 0;border-top:1px solid var(--line)}
+  .tstep .tn{grid-row:span 3;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:13px;
+    background:rgba(255,255,255,.06);border:1px solid var(--line-2)}
+  .tstep.done .tn{background:rgba(52,211,153,.15);border-color:rgba(52,211,153,.5);color:#6ee7b7}
+  .tstep b{font-size:15px} .tstep p{margin:2px 0 8px;color:var(--muted);font-size:13.5px;line-height:1.5}
+  .tstep .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .tstep details{margin-top:8px;font-size:13.5px;color:var(--muted)} .tstep details summary{cursor:pointer;color:var(--text)}
+  .tstep details ol{margin:6px 0 4px 18px;padding:0;line-height:1.6}
+  .tres{font-size:13.5px} .tres.ok{color:#6ee7b7} .tres.bad{color:#fca5a5}
+  .fp{font-family:var(--mono);font-size:11.5px;color:var(--dim);word-break:break-all;margin-top:6px}
   /* private mode: lock screen */
   #lock{display:none} body.locked #lock{display:grid}
   body.locked .wrap{display:none}
@@ -674,8 +687,20 @@
   <div class="field"><label class="switch"><input type="checkbox" id="sPrivate"> Require login to view the page</label>
     <div class="hint">Off: anyone on your network can look (only you can change things). On: everyone sees a login box first.</div></div>
   <div class="field"><label class="switch"><input type="checkbox" id="sAuto"> Update the dashboard automatically at night (from GitHub)</label></div>
+  <div class="field"><label>HTTPS (encrypted connection)</label>
+    <div class="tlsrow"><span id="sTlsState" class="tlsst">…</span><button type="button" class="btn sm" id="sTlsBtn">Set up…</button></div>
+    <div class="hint">Encrypts everything between your devices and the dashboard, including your password.</div></div>
   <div class="formerr" id="setErr"></div>
   <div class="btns"><button type="button" class="btn sm" data-close>Cancel</button><button class="btn sm primary">Save</button></div>
+</form></dialog>
+
+<!-- HTTPS -->
+<dialog id="dlgTls"><form class="dlg wide" method="dialog" id="tlsForm">
+  <h3>🔒 HTTPS</h3>
+  <p class="lead">Takes about 5 minutes once. Plain <code>http://</code> keeps working the whole time, so you can't lock yourself out.</p>
+  <div id="tlsBody"></div>
+  <div class="formerr" id="tlsErr"></div>
+  <div class="btns"><button class="btn sm" value="close">Close</button></div>
 </form></dialog>
 
 <!-- console hint -->
@@ -753,6 +778,104 @@ async function api(path, opts = {}){
   let d = null; try { d = await r.json(); } catch {}
   if (!r.ok){ const e = new Error(d?.error || `Server error (${r.status})`); e.status = r.status; throw e; }
   return d;
+}
+
+/* ================================================================ HTTPS setup */
+// Machines being set up fetch their script over plain http:// (they don't trust our certificate).
+const guestOrigin = () => location.protocol === "https:"
+  ? `http://${location.hostname}${S.me.httpPort && S.me.httpPort !== 80 ? ":" + S.me.httpPort : ""}` : location.origin;
+const tlsUrl = (port, path = "/") => `https://${location.hostname}${port && port !== 443 ? ":" + port : ""}${path}`;
+async function tlsTest(port){
+  if (location.protocol === "https:") return true;
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 7000);
+  try { await fetch(tlsUrl(port, "/tls-ping?" + Date.now()), {mode:"no-cors", cache:"no-store", signal:ctl.signal}); return true; }
+  catch { return false; } finally { clearTimeout(t); }
+}
+async function tlsStateLine(){
+  const el = $("#sTlsState"); el.className = "tlsst"; el.textContent = "…";
+  try {
+    const t = await api("api/tls");
+    el.textContent = t.state === "on" ? (t.running ? "On" : "On, but not running") : t.state === "ready" ? "Certificate ready, not switched on" : "Off";
+    el.classList.toggle("on", t.state === "on" && t.running); el.classList.toggle("bad", !!t.error || (t.state === "on" && !t.running));
+    $("#sTlsBtn").textContent = t.state === "on" ? "Manage…" : "Set up…";
+  } catch { el.textContent = "Unknown"; }
+}
+async function openTls(){
+  $("#tlsErr").classList.remove("show");
+  $("#dlgTls").showModal();
+  await renderTls();
+}
+function tlsErr(msg){ const el = $("#tlsErr"); el.textContent = msg || ""; el.classList.toggle("show", !!msg); }
+async function renderTls(tested){
+  let t; try { t = await api("api/tls"); } catch (e){ tlsErr(e.message); return; }
+  const body = $("#tlsBody"), ready = t.state !== "off" && t.running, on = t.state === "on" && t.running;
+  const step = (n, done, title, html) => `<div class="tstep ${done ? "done" : ""}"><div class="tn">${done ? "✓" : n}</div><b>${title}</b><div>${html}</div></div>`;
+  const devices = `<details><summary>How to trust it on a Mac</summary><ol>
+      <li>Press <b>Download certificate</b>, then open the file from Downloads. Keychain Access opens.</li>
+      <li>Add it to the <b>System</b> keychain, then double-click the new <b>Dashboard CA</b> certificate.</li>
+      <li>Open <b>Trust</b> → set <b>When using this certificate</b> to <b>Always Trust</b>, close the window and confirm with your Mac password.</li>
+      <li>Quit the browser completely (Cmd+Q) and open it again.</li></ol></details>
+    <details><summary>How to trust it on an iPhone or iPad</summary><ol>
+      <li>Open this page in <b>Safari</b> (not the home-screen app) and press <b>Download certificate</b> → <b>Allow</b>.</li>
+      <li><b>Settings</b> → <b>Profile Downloaded</b> (near the top) → <b>Install</b>, and enter your passcode.</li>
+      <li><b>Settings → General → About → Certificate Trust Settings</b> → switch on the <b>Dashboard CA</b>.</li></ol></details>
+    <details><summary>How to trust it on Windows</summary><ol>
+      <li>Press <b>Download certificate</b> and open the file → <b>Install Certificate</b>.</li>
+      <li>Choose <b>Local Machine</b> → <b>Place all certificates in the following store</b> → <b>Trusted Root Certification Authorities</b> → Finish.</li>
+      <li>Close the browser completely and open it again.</li></ol></details>
+    <details><summary>Android</summary><ol>
+      <li>Press <b>Download certificate</b>, then <b>Settings → Security → Encryption &amp; credentials → Install a certificate → CA certificate</b> and pick the file.</li></ol></details>`;
+  const fp = t.caFingerprint ? `<div class="fp">Fingerprint: ${esc(t.caFingerprint)}</div>` : "";
+  let html = "";
+  if (on){
+    html = step(1, true, "HTTPS is on", `<p>Every visit to <code>http://</code> is sent on to <code>https://</code>. The certificate renews itself${t.validUntil ? ` (current one valid until ${esc(t.validUntil.replace(/ GMT$/, ""))})` : ""}.</p>
+        <div class="row"><a class="btn sm" href="/homelab-ca.crt">Download certificate</a><span class="tres">for another device</span></div>${devices}${fp}`)
+      + step(2, false, "Turn it off again", `<p>Goes back to plain <code>http://</code>. Devices keep trusting the certificate, so you can turn it on again any time.</p>
+        <div class="row"><button type="button" class="btn sm" id="tlsOff">Turn off HTTPS</button></div>`);
+  } else {
+    html = step(1, ready, "Create the certificate", ready
+        ? `<p>Done. The dashboard also answers on <code>https://</code> now, but nothing changes for <code>http://</code> yet.</p>`
+        : `<p>The dashboard makes its own certificate. It can only ever vouch for addresses on your home network, never for other websites.</p>
+           <div class="row"><button type="button" class="btn sm primary" id="tlsPrep">Create certificate</button></div>`)
+      + step(2, tested === true, "Trust it on this device", ready
+        ? `<p>Do this once on every device you use: this computer, your phone, your partner's laptop.</p>
+           <div class="row"><a class="btn sm" href="/homelab-ca.crt">Download certificate</a></div>${devices}${fp}`
+        : `<p>Comes after step 1.</p>`)
+      + step(3, tested === true, "Test this device", ready
+        ? `<p>Checks that this browser trusts the certificate. Turning HTTPS on only works after this test passes, so you can't lock yourself out.</p>
+           <div class="row"><button type="button" class="btn sm" id="tlsTestBtn">Test</button><span class="tres ${tested === true ? "ok" : tested === false ? "bad" : ""}" id="tlsRes">${
+             tested === true ? "✓ This device trusts the dashboard" : tested === false ? "✗ Not trusted yet. Finish step 2, restart the browser, and test again." : ""}</span></div>`
+        : `<p>Comes after step 2.</p>`)
+      + step(4, false, "Turn on HTTPS", tested === true
+        ? `<p>After this, <code>http://</code> sends you on to <code>https://</code>. Remove the old home-screen / Dock app and add it again from the new address.</p>
+           <div class="row"><button type="button" class="btn sm primary" id="tlsOn">Turn on HTTPS</button></div>`
+        : `<p>Unlocks when the test in step 3 passes.</p>`);
+  }
+  body.innerHTML = html;
+  if (t.error) tlsErr(t.error);
+  const btn = id => body.querySelector("#" + id);
+  if (btn("tlsPrep")) btn("tlsPrep").onclick = async e => {
+    e.target.disabled = true; e.target.textContent = "Creating… (a few seconds)"; tlsErr("");
+    try { await api("api/tls", {method:"POST", body:{action:"prepare"}}); } catch (err){ tlsErr(err.message); }
+    renderTls(); tlsStateLine();
+  };
+  if (btn("tlsTestBtn")) btn("tlsTestBtn").onclick = async e => {
+    e.target.disabled = true; e.target.textContent = "Testing…";
+    renderTls(await tlsTest(t.port));
+  };
+  if (btn("tlsOn")) btn("tlsOn").onclick = async e => {
+    e.target.disabled = true; tlsErr("");
+    if (!(await tlsTest(t.port))){ renderTls(false); return; }
+    try { await api("api/tls", {method:"POST", body:{action:"on"}}); }
+    catch (err){ tlsErr(err.message); e.target.disabled = false; return; }
+    location.href = tlsUrl(t.port, location.pathname);
+  };
+  if (btn("tlsOff")) btn("tlsOff").onclick = async e => {
+    e.target.disabled = true; tlsErr("");
+    try { await api("api/tls", {method:"POST", body:{action:"off"}}); }
+    catch (err){ tlsErr(err.message); e.target.disabled = false; return; }
+    location.href = `http://${location.hostname}${t.httpPort && t.httpPort !== 80 ? ":" + t.httpPort : ""}${location.pathname}`;
+  };
 }
 
 /* ================================================================ clock */
@@ -1722,7 +1845,9 @@ $("#ebSettings").onclick = () => {
   F("sAnim").checked = animOn();
   F("sAuto").checked = !!S.ver?.autoUpdate; F("sAuto").disabled = !S.ver?.repo;
   $("#setErr").classList.remove("show"); $("#dlgSettings").showModal();
+  tlsStateLine();
 };
+$("#sTlsBtn").onclick = () => openTls();
 $("#setForm").onsubmit = async e => {
   e.preventDefault();
   const r = parseInt(F("sRefresh").value, 10);
@@ -1935,12 +2060,12 @@ function openEnroll(g, note){
     enGuest = g;
     const lxc = g.type === "lxc";
     $("#enTitle").textContent = g.enrolled ? `Updates for ${g.name}` : `Set up updates for ${g.name}`;
-    $("#enCmd").value = `curl -fsSL ${location.origin}/g | sh`;
+    $("#enCmd").value = `curl -fsSL ${guestOrigin()}/g | sh`;
     $("#enConHint").textContent = lxc ? "The container console logs you in as root." : "In a VM you can also use SSH or a terminal on the desktop.";
     $("#enCmdHint").innerHTML = (lxc
       ? "Paste into the console with <b>Ctrl+Shift+V</b> and press Enter."
       : "The VM console cannot paste text, so type the command. It is short.")
-      + ` Works as root and with sudo. No curl? Use <code>wget -qO- ${esc(location.origin)}/g | sh</code> (capital letter O).`;
+      + ` Works as root and with sudo. No curl? Use <code>wget -qO- ${esc(guestOrigin())}/g | sh</code> (capital letter O).`;
     $("#enIp").value = g.enrolled || (g.ips || [])[0] || "";
     $("#enRemove").style.display = g.enrolled ? "" : "none";
     $("#enSave").textContent = g.enrolled ? "Test again and save" : "Test and save";
@@ -1969,7 +2094,7 @@ $("#enForm").onsubmit = async e => {
 };
 $("#enRemove").onclick = async () => {
   const g = enGuest; $("#dlgEnroll").close();
-  if (!await confirmBox(`Stop updates for ${g.name}?`, `The dashboard forgets the machine. To also remove the key from the machine, run: curl -fsSL ${location.origin}/g | sh -s -- --remove`, "Stop updates")) return;
+  if (!await confirmBox(`Stop updates for ${g.name}?`, `The dashboard forgets the machine. To also remove the key from the machine, run: curl -fsSL ${guestOrigin()}/g | sh -s -- --remove`, "Stop updates")) return;
   try { await api("api/guests/remove", {method:"POST", body:{id:g.id}}); toast(`${g.name} will no longer be updated from here`); poll(); }
   catch (x){ toast(x.message, {bad:true}); }
 };
@@ -1995,7 +2120,7 @@ function renderScripts(){
     || `<div class="note">No machines are set up for updates yet.</div>`;
   const lxcs = manual.filter(g => g.type === "lxc"), vms = manual.filter(g => g.type !== "lxc");
   if (manual.length){
-    const o = location.origin;
+    const o = guestOrigin();
     html += `<div class="onetime"><h4>One last manual step</h4>
       <p>These machines have an older script that cannot update itself yet. After this one time, everything happens with the button above.</p>`;
     if (lxcs.length){
