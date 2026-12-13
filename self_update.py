@@ -163,10 +163,21 @@ def main():
     cur = current_version()
 
     status("running", "Asking GitHub for the latest version…")
+    test = bool(cfg.get("test_channel"))
     try:
-        req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest", headers=UA)
-        with urllib.request.urlopen(req, timeout=15) as r:
-            tag = json.load(r)["tag_name"]
+        if test:   # maintainer's test channel: pre-releases count too
+            req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases?per_page=30", headers=UA)
+            with urllib.request.urlopen(req, timeout=15) as r:
+                rels = json.load(r)
+            ok = [x for x in (rels if isinstance(rels, list) else [])
+                  if isinstance(x, dict) and not x.get("draft") and re.fullmatch(r"v\d+\.\d+\.\d+", str(x.get("tag_name")))]
+            if not ok:
+                raise RuntimeError("no releases")
+            tag = max(ok, key=lambda x: vtuple(x["tag_name"]))["tag_name"]
+        else:
+            req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest", headers=UA)
+            with urllib.request.urlopen(req, timeout=15) as r:
+                tag = json.load(r)["tag_name"]
     except Exception as exc:  # noqa: BLE001
         status("error", f"Could not fetch from GitHub: {exc}")
         return 1

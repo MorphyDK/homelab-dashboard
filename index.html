@@ -221,6 +221,7 @@
   dialog[open]{animation:pop .25s cubic-bezier(.2,.8,.2,1)}
   @keyframes pop{from{opacity:0;transform:translateY(10px) scale(.97)}}
   .dlg{padding:24px}
+  .testch{color:#fbbf24;border:1px solid rgba(251,191,36,.45);border-radius:6px;padding:1px 6px;font-weight:600;letter-spacing:.06em;font-size:11px}
   .tlsrow{display:flex;align-items:center;gap:12px}
   .tlsst{flex:1;font-size:14px;color:var(--muted)} .tlsst.on{color:#6ee7b7} .tlsst.bad{color:#fca5a5}
   #dlgTls .dlg{max-width:560px}
@@ -2212,9 +2213,10 @@ function footer(){
     if (knownVersion && knownVersion !== v.current){ location.reload(); return; }
     knownVersion = v.current;
     parts.push(`<span>MorphyDK Homelab v${esc(v.current)}</span>`);
+    if (v.testChannel) parts.push(`<span class="testch" title="This dashboard also installs pre-releases (turned on with server.py --test-channel on)">TEST CHANNEL</span>`);
     const su = v.selfUpdate;
     if (v.requested || su?.state === "running") parts.push(`<span class="new">⟳ ${esc(su?.message || "Update started…")}</span>`);
-    else if (v.newer) parts.push(`<span class="new">New version ${esc(v.latest)} available</span>` + (S.me.auth ? ` <button class="lnk" id="selfUp">Update now</button>` : ""));
+    else if (v.newer) parts.push(`<span class="new">New ${v.latestPre ? "test version" : "version"} ${esc(v.latest)} available</span>` + (S.me.auth ? ` <button class="lnk" id="selfUp">Update now</button>` : ""));
     else if (su?.state === "error" && Date.now() - su.at < 86400000) parts.push(`<span class="warn">${esc(su.message)}</span>`);
     else if (v.latest) parts.push(`<span>latest version ✓</span>`);
     else if (!v.repo) parts.push(`<span>GitHub updates are off</span>`);

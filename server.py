@@ -1470,18 +1470,41 @@ def job_view(since):
 
 # ---------------------------------------------------------------- versions
 
-_gh = {"at": 0.0, "latest": None, "error": None, "busy": False}
+_gh = {"at": 0.0, "latest": None, "pre": False, "error": None, "busy": False}
 _gh_lock = threading.Lock()
 
 
-def _fetch_latest(repo):
+def pick_release(releases, test_channel):
+    """The newest release to offer. Pre-releases only count on the test channel (off unless the
+    maintainer turned it on with: server.py --test-channel on)."""
+    best = None
+    for rel in releases if isinstance(releases, list) else []:
+        tag = rel.get("tag_name") if isinstance(rel, dict) else None
+        if not tag or rel.get("draft") or not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+            continue
+        if rel.get("prerelease") and not test_channel:
+            continue
+        if best is None or vtuple(tag) > vtuple(best["tag_name"]):
+            best = rel
+    return best
+
+
+def _fetch_latest(repo, test_channel=False):
     try:
-        req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest",
-                                     headers={"User-Agent": "homelab-dashboard", "Accept": "application/vnd.github+json"})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            tag = json.load(r).get("tag_name")
+        hdrs = {"User-Agent": "homelab-dashboard", "Accept": "application/vnd.github+json"}
+        if test_channel:
+            req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases?per_page=30", headers=hdrs)
+            with urllib.request.urlopen(req, timeout=10) as r:
+                rel = pick_release(json.load(r), True)
+            if not rel:
+                raise RuntimeError("404 no releases")
+            tag, pre = rel["tag_name"], bool(rel.get("prerelease"))
+        else:
+            req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases/latest", headers=hdrs)
+            with urllib.request.urlopen(req, timeout=10) as r:
+                tag, pre = json.load(r).get("tag_name"), False
         with _gh_lock:
-            _gh.update(latest=tag, error=None)
+            _gh.update(latest=tag, pre=pre, error=None)
     except Exception as exc:  # noqa: BLE001
         with _gh_lock:
             _gh["error"] = "No releases found on GitHub yet" if "404" in str(exc) else str(exc)
@@ -1496,11 +1519,12 @@ def version_info(force=False):
     with _gh_lock:
         if repo and not _gh["busy"] and (force or time.time() - _gh["at"] > 3600):
             _gh["busy"] = True
-            threading.Thread(target=_fetch_latest, args=(repo,), daemon=True).start()
-        latest, err = _gh["latest"], _gh["error"]
+            threading.Thread(target=_fetch_latest, args=(repo, bool(cfg.get("test_channel"))), daemon=True).start()
+        latest, err, pre = _gh["latest"], _gh["error"], _gh["pre"]
     cur = version()
     return {"current": cur, "latest": latest, "newer": bool(latest and vtuple(latest) > vtuple(cur)),
             "repo": repo, "autoUpdate": bool(cfg.get("auto_update", True)), "checkError": err,
+            "testChannel": bool(cfg.get("test_channel")), "latestPre": bool(pre),
             "selfUpdate": read_json(UPDATE_STATUS, None), "requested": os.path.exists(UPDATE_REQ)}
 
 
@@ -3114,6 +3138,7 @@ def main():
     ap.add_argument("--validate", metavar="FILE", help="validate a services.json")
     ap.add_argument("--pve-connect", action="store_true", help="connect to Proxmox (reads from stdin)")
     ap.add_argument("--https-off", action="store_true", help="turn HTTPS off (if you are locked out)")
+    ap.add_argument("--test-channel", choices=["on", "off"], help=argparse.SUPPRESS)   # maintainer only
     args = ap.parse_args()
 
     if args.set_password:
@@ -3122,6 +3147,11 @@ def main():
         return cli_init_config(args)
     if args.pve_connect:
         return cli_pve_connect()
+    if args.test_channel:
+        with _file_lock:
+            cfg = load_config(); cfg["test_channel"] = args.test_channel == "on"; write_json(CONFIG, cfg, 0o600)
+        print("Test channel " + args.test_channel + ". Restart the dashboard: systemctl restart homelab-dashboard")
+        return
     if args.https_off:
         with _file_lock:
             cfg = load_config(); cfg["https"] = "off"; write_json(CONFIG, cfg, 0o600)

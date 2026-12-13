@@ -328,9 +328,12 @@ Open the container’s **Console** in Proxmox, log in as `root`, and run:
 
 ```bash
 apt update && apt install -y curl
-curl -fsSL https://github.com/MorphyDK/homelab-dashboard/archive/refs/heads/main.tar.gz | tar xz
-bash homelab-dashboard-main/setup.sh
+TAG=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/MorphyDK/homelab-dashboard/releases/latest | sed 's#.*/##')
+mkdir -p hd && curl -fsSL "https://github.com/MorphyDK/homelab-dashboard/archive/refs/tags/$TAG.tar.gz" | tar xz -C hd --strip-components=1
+bash hd/setup.sh
 ```
+
+This fetches the newest **release**, so you always install a tested version.
 
 You get a menu:
 
