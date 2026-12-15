@@ -2595,6 +2595,13 @@ def tls_ensure():
     os.chmod(TLS_DIR, 0o700)
     ips, names = tls_names()
     if not ips:
+        # Right after a reboot the container may not have its address yet. A certificate we already
+        # have is still good: keep using it, and check the addresses again on the next renewal.
+        if all(os.path.exists(_tls_file(f)) for f in ("ca.crt", "ca.key", "server.crt", "server.key")):
+            r = subprocess.run(["openssl", "x509", "-in", _tls_file("server.crt"), "-noout", "-checkend", "0"],
+                               capture_output=True, timeout=30)
+            if r.returncode == 0:
+                return False
         raise RuntimeError("Could not find this dashboard's private IP address")
     work = tempfile.mkdtemp(dir=TLS_DIR, prefix=".new-")
     try:
@@ -2697,8 +2704,21 @@ def _tls_boot():
 
 
 def _tls_loop():
-    """Once a day: renew the certificate before it runs out (or when the IP address changed)."""
+    """Keeps HTTPS running: if it could not start (for example the network was not ready yet right
+    after a reboot), try again every 30 seconds for 10 minutes, then hourly. Once it runs, renew
+    the certificate once a day before it runs out (or when the IP address changed)."""
+    tries = 0
     while True:
+        if tls_state() != "off" and not TLS["server"]:
+            time.sleep(30 if tries < 20 else 3600)
+            tries += 1
+            try:
+                tls_start()
+                TLS["error"] = ""
+            except Exception as exc:          # noqa: BLE001 - try again later
+                TLS["error"] = str(exc)
+            continue
+        tries = 0
         time.sleep(86400)
         if tls_state() != "off" and TLS["server"]:
             try:
