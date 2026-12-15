@@ -52,6 +52,9 @@ All containers and VMs appear by themselves through the Proxmox API: CPU, RAM, I
 ### ⬆️ One-click updates
 See how many updates — and **security** updates — are waiting on each machine. Press **Update**: only machines with updates waiting are ticked, so up-to-date machines are skipped. Watch the progress live.
 
+### ▶️ Plex, without cutting anyone off
+A machine with Plex Media Server gets its own Plex row: version, *update available* and how many are watching. Click it to see what is playing and to update **only Plex**. While anyone is watching, the button is **locked**, and it unlocks by itself when the last stream stops. If the machine still uses Plex's old, retired apt repository, one click sets up the current one.
+
 ### 🛡 Backups at a glance
 Every machine shows when it was last backed up (Proxmox Backup Server or any other backup storage): green when fresh, red when a backup **failed** — hover to see Proxmox's own error message. The Proxmox heading sums it up: *🛡 11/12 backed up · 1 failed*.
 
@@ -224,15 +227,18 @@ Each part of that `authorized_keys` line locks the key down:
 
 ### Everything the script can do (the complete list)
 
-The script reads the word the dashboard sent and accepts **only these six**. Anything else is answered with `Rejected`.
+The script reads the word the dashboard sent and accepts **only these nine**. Anything else is answered with `Rejected`.
 
 | Command | What it does | Changes anything? |
 |---|---|---|
 | `hello` | Replies with the script version and hostname. Used for *Test and save*. | ❌ No |
 | `check` | Runs `apt-get update`, then **simulates** an upgrade (`apt-get -s upgrade`) and **counts** waiting packages and security updates. Also simulates `apt-get -s autoremove` to list packages that are no longer needed, and reports if a reboot is pending. | ❌ Installs and removes nothing |
-| `run` | `apt-get update` + `apt-get upgrade --with-new-pkgs` (non-interactive). | ✅ Installs updates |
+| `run` | `apt-get update` + `apt-get upgrade --with-new-pkgs` (non-interactive). If Plex is in use on the machine, Plex keeps its version and everything else is updated. | ✅ Installs updates |
 | `autoremove` | `apt-get autoremove` (no `--purge`). Only sent when **you** press the 🧹 *removable* chip and confirm the list of packages. | ✅ Removes unused packages |
 | `reboot` | Reboots the machine. Only sent when **you** press *Reboot* and confirm. | ✅ Reboots |
+| `plex` | Reports the Plex version, the waiting version, the apt source and what is playing right now. | ❌ No |
+| `plexupdate` | Updates **only** `plexmediaserver`, and refuses while anyone is watching. Only sent when **you** press *Update Plex*. | ✅ Updates and restarts Plex |
+| `plexrepo` | Sets up Plex's current official apt repository and signing key. Only sent when **you** press *Set up Plex's update source*. | ✅ Changes the apt source for Plex |
 | `selfupdate vX.Y.Z` | Downloads `guest.sh` from **this GitHub repository at that exact release tag**, checks it, and replaces the script. | ✅ Replaces the script |
 
 How `run` is made safe:
@@ -249,6 +255,14 @@ How `autoremove` is kept separate and safe:
 - It is **never** part of *Update*. It only runs when you press the 🧹 chip on a machine, after you have seen exactly which packages will go.
 - It only removes packages that apt itself marks as no longer needed (typically old kernels and libraries left over after updates). Packages you installed yourself are never touched.
 - **No `--purge`**, so configuration files are kept. The machine is not rebooted.
+
+How the Plex commands are made safe:
+
+- **The lock sits on the machine, not in the browser.** The script asks Plex who is watching before *and* after the download, and stops if anyone is. Paused streams count too. If Plex runs but does not answer, that counts as *in use*.
+- **No Plex token in the dashboard.** The script reads Plex's own token on the Plex machine, uses it there against `127.0.0.1`, and never sends it anywhere.
+- What is playing, and who is watching, is only shown when you are logged in. Visitors only see the number.
+- `plexrepo` follows [Plex's own guide](https://support.plex.tv/articles/235974187-enable-repository-updating-for-supported-linux-server-distributions/). The old apt files are saved in `/var/backups/` on the machine, and put back automatically if apt cannot read the new source.
+- Good to know: only streams are counted. A DVR recording with nobody watching does not lock the update. Only public Plex releases are offered, not Plex Pass early versions.
 
 How `selfupdate` is made safe:
 
@@ -506,7 +520,7 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 | **Viewing** | Open on your LAN by default (read-only: status and numbers). Turn on **Page settings → Require login to view the page** and visitors only see a login box. |
 | **Editing, updates, reboots** | Login required. Password hashed with PBKDF2. HttpOnly session cookie with `SameSite=Strict`, a required CSRF header on every change, and max 5 login attempts per minute. |
 | **Reaching guests** | Only guests **you** set up. The key is locked to one script (`command=`), one source IP (`from=`) and no extras (`restrict`). |
-| **What runs on guests** | 6 fixed commands. No shell, no arbitrary commands, no file transfer. |
+| **What runs on guests** | 9 fixed commands. No shell, no arbitrary commands, no file transfer. |
 | **Code on guests** | Script updates come only from GitHub at an exact release tag, never from the dashboard. |
 | **Package safety** | `upgrade` only: never removes packages, keeps your config files, respects holds, never reboots by itself. |
 | **Backups** | Read-only: the dashboard reads Proxmox's backup task logs with the same read-only token. It cannot start, change or delete a backup. |
@@ -640,6 +654,8 @@ The console is Proxmox’s own web terminal, so it needs a Proxmox login in the 
 | **VM shows “IP unknown”** | Install `qemu-guest-agent` (see [Step 3](#step-3--create-the-read-only-proxmox-api-token)) or type the IP in *Set up updates*. |
 | **Proxmox section is empty / error** | Run `bash /opt/homelab-dashboard/setup.sh` → **4 Status**, then **2** to reconnect. Check the token’s permission on `/` with *Propagate*. |
 | **Certificate changed** | You renewed the Proxmox certificate? Run setup → **2** again to pin the new fingerprint. |
+| **No Plex row on the machine** | Press **↻ Update script** on that machine (it needs script v6), then wait half a minute. Plex must be installed from a `.deb`/apt package, not Docker. |
+| **Plex stays locked** | Someone has a paused stream, or Plex does not answer on `127.0.0.1:32400` on its own machine. The Plex window shows which. |
 | **Page looks old after an update** | Press **Ctrl+F5**. |
 
 Logs: `journalctl -u homelab-dashboard -f` inside the dashboard container.

@@ -392,6 +392,42 @@
   .pend.sec{background:rgba(248,113,113,.14);color:var(--bad-t)}
   .pend.ok{background:rgba(52,211,153,.1);color:var(--up);font-weight:500}
   .card.node.full{grid-column:1/-1}
+  /* Plex row on the machine card, and the Plex window */
+  .plexrow{--px:229,160,13;display:flex;align-items:center;gap:10px;width:100%;min-height:46px;padding:7px 8px 7px 12px;border-radius:12px;border:1px solid rgba(var(--px),.28);
+    background:rgba(var(--px),.07);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:background .2s,border-color .2s}
+  .plexrow:hover{background:rgba(var(--px),.13);border-color:rgba(var(--px),.5)}
+  .plexrow:focus-visible{outline:2px solid rgb(var(--px));outline-offset:2px}
+  .plexrow .pm{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+  .plexrow b{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .plexrow small{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .plexrow .pa{flex:none;display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:9px;font-size:12.5px;font-weight:600;border:1px solid transparent}
+  .plexrow .pa svg,.plexlock svg{width:14px;height:14px;flex:none}
+  .pa.go1{background:#e5a00d;color:#1a1200}
+  .pa.lock{border-color:var(--line-2);color:var(--muted)}
+  .pa.fix{border-color:rgba(251,191,36,.45);color:var(--warn-t)}
+  .eq{display:inline-flex;align-items:flex-end;gap:2px;width:14px;height:14px;flex:none}
+  .eq i{flex:1;height:100%;border-radius:1px;background:#e5a00d;transform-origin:bottom;transform:scaleY(.35)}
+  .eq.on i{animation:eq 1s ease-in-out infinite alternate}
+  .eq.on i:nth-child(2){animation-delay:-.45s}.eq.on i:nth-child(3){animation-delay:-.8s}
+  @keyframes eq{to{transform:scaleY(1)}}
+  html.noanim .eq.on i{animation:none;transform:scaleY(.8)}
+  @media (prefers-reduced-motion:reduce){.eq.on i{animation:none;transform:scaleY(.8)}}
+  .plexver{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 16px;border-radius:13px;background:var(--panel);border:1px solid var(--line);margin-bottom:12px}
+  .plexver div{display:flex;flex-direction:column;gap:2px}
+  .plexver small{font-size:12px;color:var(--muted)} .plexver b{font-family:var(--mono);font-size:14px}
+  .plexver .arr{color:var(--dim)} .plexver .new{color:#e5a00d} html[data-theme=light] .plexver .new{color:#8a5f00}
+  .plexlock{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:12px;font-size:13.5px;line-height:1.45;margin-bottom:12px;border:1px solid}
+  .plexlock.no{background:rgba(251,191,36,.08);border-color:rgba(251,191,36,.35)}
+  .plexlock.yes{background:rgba(52,211,153,.08);border-color:rgba(52,211,153,.35)}
+  .plexlock svg{width:18px;height:18px} .plexlock.no svg{color:var(--warn-t)} .plexlock.yes svg{color:var(--up)}
+  #plBody .note{margin-bottom:12px} #dlgPlex .btns{flex-wrap:wrap}
+  @media (max-width:520px){#dlgPlex .btns .btn{flex:1;justify-content:center} #dlgPlex #plCheck{flex-basis:100%}}
+  .watch{display:flex;flex-direction:column;gap:6px;margin-bottom:12px}
+  .watch .w{padding:10px 13px;border-radius:11px;background:var(--panel);border:1px solid var(--line)}
+  .watch .w1{display:flex;gap:10px;font-size:13.5px} .watch .w1 b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .watch .w1 span{color:var(--muted);font-size:12.5px;white-space:nowrap}
+  .watch .w2{font-size:12.5px;color:var(--muted);margin-top:2px}
+  .watch .stbar{margin-top:8px} .watch .stbar i{background:#e5a00d}
   .ncomp{display:grid;grid-template-columns:minmax(260px,1.05fr) minmax(220px,1fr);gap:16px 34px;align-items:center}
   .ncomp.has-store{grid-template-columns:minmax(260px,1fr) minmax(250px,.95fr) minmax(300px,1.25fr)}
   .nhead{display:flex;flex-direction:column;gap:12px;min-width:0}
@@ -825,6 +861,16 @@
 </div></dialog>
 
 <!-- update panel -->
+<dialog id="dlgPlex" style="width:min(560px,calc(100vw - 32px))"><div class="dlg">
+  <h3>Plex Media Server</h3>
+  <p class="lead" id="plLead"></p>
+  <div id="plBody" aria-live="polite"></div>
+  <div class="formerr" id="plErr"></div>
+  <div class="btns"><button type="button" class="btn sm left" id="plCheck">↻ Check for a new version</button>
+    <button type="button" class="btn sm" data-close>Close</button>
+    <button type="button" class="btn sm primary" id="plGo"></button></div>
+</div></dialog>
+
 <aside class="drawer" id="drawer">
   <header><h3 id="drTitle">Update</h3><button class="ibtn" id="drClose" title="Close (Esc)">✕</button></header>
   <div class="body" id="drBody"></div>
@@ -1554,7 +1600,7 @@ function renderPx(){
         <div class="meta"><div class="name">${esc(g.name)}${g.rebootNeeded ? `<span class="rb">⟳ reboot</span>` : ""}</div><div class="desc">${g.type === "lxc" ? "CT" : "VM"} ${g.id}${g.onboot ? " · autostart" : ""}</div>
           <div class="addr">${esc(ip || (run ? "IP unknown" : "—"))}</div></div>
         <span class="badge ${run ? "run" : "stop"}">${run ? "RUNNING" : "STOPPED"}</span></div>
-      ${chipRow(g, run)}
+      ${chipRow(g, run)}${run ? plexRow(g) : ""}
       ${run ? `<div class="meters">${meter("CPU", cpuP, cpuP.toFixed(1) + "%")}${meter("RAM", memP, `${fmtBytes(g.mem)} / ${fmtBytes(g.maxmem)}`.replace(/ GB \/ /, " / ").replace(/ MB \/ (?=.*MB)/, " / "))}</div>` : ""}
       <div class="gacts">
         <button class="btn sm" data-console title="Open the Proxmox console (needs a Proxmox login in this browser)">
@@ -1568,6 +1614,7 @@ function renderPx(){
     c.el.querySelectorAll("[data-enroll]").forEach(b => b.onclick = () => openEnroll(g));
     const rb = c.el.querySelector("[data-reboot]"); if (rb) rb.onclick = () => rebootGuest(g);
     const sb = c.el.querySelector("[data-scripts]"); if (sb) sb.onclick = openScripts;
+    const pl = c.el.querySelector("[data-plex]"); if (pl) pl.onclick = () => openPlex(g.id);
     const arb = c.el.querySelector("[data-ar]"); if (arb) arb.onclick = () => autoremoveGuest(g);
     grid.appendChild(c.el);  // keeps the order
   });
@@ -1695,6 +1742,108 @@ function autoremoveGuest(g){
     } catch (x){ toast(x.message, {bad:true, ms:8000}); }
   });
 }
+/* ---------- Plex Media Server ---------- */
+// The lock you see here is a courtesy. The real one is in the update script on the machine, which asks Plex itself
+// before and after the download, so Plex is never restarted under someone who is watching.
+const SVG_LOCK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
+const SVG_OPEN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></svg>`;
+const plexV = v => String(v || "").split("-")[0];
+const plexS = v => plexV(v).split(".").slice(0, 3).join(".");   // short, for the card
+const fmtLeft = sec => { const m = Math.max(1, Math.ceil(sec / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+const plexSrcBad = p => p.source !== "ok";
+const plexWatch = p => p.streams == null ? "cannot see if anyone is watching" : !p.running ? "Plex is stopped"
+  : p.streams ? `${p.streams} watching now` : "nobody is watching";
+function plexRow(g){
+  const p = g.plex; if (!p) return "";
+  const busy = p.streams !== 0;
+  const act = plexSrcBad(p) ? `<span class="pa fix">Fix updates</span>`
+    : p.newer ? (busy ? `<span class="pa lock">${SVG_LOCK}Locked</span>` : `<span class="pa go1">Update</span>`) : "";
+  return `<button type="button" class="plexrow" data-plex title="Plex Media Server: updates and who is watching">
+    <span class="eq ${p.streams ? "on" : ""}" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="pm"><b>${!plexSrcBad(p) && p.newer && plexS(p.installed) !== plexS(p.latest) ? `New: ${esc(plexS(p.latest))}` : `Plex ${esc(plexS(p.installed))}`}</b>
+    <small>${plexWatch(p)}${!plexSrcBad(p) && !p.newer ? " · up to date" : ""}</small></span>${act}</button>`;
+}
+const PL = {id:null, timer:null, busy:false, p:null};
+function openPlex(id){
+  needAuth(() => {
+    if (S.job.last?.running){ openDrawer(); renderJob(S.job.last); return; }
+    const g = guestInfo(id);
+    Object.assign(PL, {id, busy:false, p:g.plex || null});
+    $("#plLead").textContent = `${g.type === "lxc" ? "CT" : "VM"} ${g.id} · ${g.name}`;
+    $("#plErr").classList.remove("show");
+    renderPlex(); $("#dlgPlex").showModal(); plexLook();
+  });
+}
+$("#dlgPlex").addEventListener("close", () => { clearTimeout(PL.timer); PL.id = null; });
+// While the window is open it looks every 5 seconds, so the button unlocks by itself when the last person stops
+async function plexLook(full){
+  clearTimeout(PL.timer);
+  const id = PL.id; if (id == null) return;
+  try {
+    const r = await api("api/plex/check", {method:"POST", body:{id, full:!!full}});
+    if (PL.id !== id) return;
+    PL.p = r.plex; if (!PL.busy || full) $("#plErr").classList.remove("show");
+  } catch (x){
+    if (PL.id !== id) return;
+    if (PL.p) PL.p = {...PL.p, streams:null, now:[]};
+    plexErr(x.message);
+  }
+  if (!PL.busy || full) renderPlex();
+  if (!PL.busy || full) PL.timer = setTimeout(() => plexLook(), 5000);
+}
+function plexErr(m){ const el = $("#plErr"); el.textContent = m; el.classList.add("show"); }
+function renderPlex(){
+  const p = PL.p, go = $("#plGo"), body = $("#plBody");
+  go.classList.remove("hidden"); go.style.display = "";
+  if (!p){ body.innerHTML = `<div class="note">Asking the machine…</div>`; go.style.display = "none"; return; }
+  const bad = plexSrcBad(p), busy = p.streams !== 0;
+  const left = p.now.length && p.now.length === p.streams && p.now.every(w => w.left != null) ? Math.max(...p.now.map(w => w.left)) : null;
+  let h = `<div class="plexver"><div><small>Installed</small><b>${esc(plexV(p.installed))}</b></div>`;
+  if (bad) h += `</div>`;
+  else if (p.newer) h += `<span class="arr" aria-hidden="true">→</span><div><small>New version</small><b class="new">${esc(plexV(p.latest))}</b></div></div>`;
+  else h += `<span class="pend ok">✓ up to date</span></div>`;
+  if (bad) h += `<div class="note"><b>${{old:"Plex updates come from a repository that has been shut down",
+      broken:"This machine cannot read Plex's update source"}[p.source] || "This machine has no update source for Plex"}.</b><br>
+      ${p.source === "old" ? "It can also stop every other update on this machine. " : ""}Press <b>Set up Plex's update source</b> to use Plex's own current repository, the way Plex's guide describes.
+      Plex keeps running and is not updated yet. The old files are backed up, and put back if the new source does not work.</div>`;
+  else {
+    h += busy ? `<div class="plexlock no">${SVG_LOCK}<span><b>${p.streams == null ? "Locked: Plex does not say if anyone is watching" : `Locked: ${p.streams} ${p.streams === 1 ? "person is" : "people are"} watching`}</b>${left != null ? `<br>About ${fmtLeft(left)} left of the longest one. ` : "<br>"}${p.streams == null ? "Is Plex starting up? The window keeps trying." : "The button unlocks by itself."}</span></div>`
+      : `<div class="plexlock yes">${SVG_OPEN}<span>${p.running ? "Nobody is watching." : "Plex is stopped."}${p.newer ? " It is safe to update now." : ""}</span></div>`;
+  }
+  if (p.now.length) h += `<div class="watch">${p.now.map(w => `<div class="w"><div class="w1"><b title="${esc(w.title)}">${esc(w.title)}</b><span>${w.state === "paused" ? "paused" : w.left != null ? `${fmtLeft(w.left)} left` : ""}</span></div>
+      <div class="w2">${[w.user, w.player, w.how].filter(Boolean).map(esc).join(" · ")}</div>
+      ${w.pct != null ? `<div class="stbar thin"><i style="--v:${w.pct}%"></i></div>` : ""}</div>`).join("")}</div>`;
+  if (!bad && p.held) h += `<div class="note">Plex is on hold on this machine (<code>apt-mark hold</code>), so it is not updated. Remove the hold with <code>apt-mark unhold plexmediaserver</code>.</div>`;
+  else if (!bad && p.newer) h += `<div class="note">Only Plex is updated. It restarts once and is usually away for less than a minute. Libraries and settings are kept.</div>`;
+  body.innerHTML = h;
+  go.disabled = PL.busy || (!bad && (busy || !p.newer || p.held));
+  go.innerHTML = PL.busy ? "Working…" : bad ? "Set up Plex's update source" : !p.newer ? "Nothing to update" : busy ? "🔒 Update Plex" : "Update Plex";
+  $("#plCheck").disabled = PL.busy; $("#plCheck").style.display = bad ? "none" : "";
+}
+$("#plCheck").onclick = async () => {
+  const b = $("#plCheck"); PL.busy = true; renderPlex(); b.textContent = "Checking…";
+  await plexLook(true);
+  PL.busy = false; b.textContent = "↻ Check for a new version"; renderPlex();
+};
+$("#plGo").onclick = async () => {
+  const id = PL.id, src = PL.p && plexSrcBad(PL.p);
+  clearTimeout(PL.timer); PL.busy = true; $("#plErr").classList.remove("show"); renderPlex();
+  try {
+    if (src){
+      const r = await api("api/plex/source", {method:"POST", body:{id}});
+      PL.busy = false; if (PL.id !== id) return;
+      PL.p = r.plex; renderPlex(); toast("Plex's update source is set up ✓"); poll(); PL.timer = setTimeout(() => plexLook(), 5000);
+    } else {
+      await api("api/plex/update", {method:"POST", body:{id}});
+      PL.busy = false; $("#dlgPlex").close();
+      S.job.since = 0; S.job.lines = []; $("#drBody").innerHTML = ""; delete $("#drBody").dataset.job;
+      openDrawer(); checkJob(false);
+    }
+  } catch (x){
+    PL.busy = false; if (PL.id !== id) return;
+    renderPlex(); plexErr(x.message); PL.timer = setTimeout(() => plexLook(), 5000);
+  }
+};
 function checkedText(){
   if (S.px?.checking) return "checking all machines…";
   return S.px?.checkedAt ? `last checked ${ago(S.px.checkedAt)}` : "checked automatically every 6 hours";
@@ -2037,7 +2186,7 @@ function openUpdate(ids){
         <label class="prow ${why ? "no" : ""} ${!why && !pick.has(g.id) ? "off" : ""}">
           ${why ? `<span class="pchk"></span>` : `<input type="checkbox" class="pchk" data-gid="${g.id}" ${pick.has(g.id) ? "checked" : ""}>`}
           <span class="pid">${g.type === "lxc" ? "CT" : "VM"} ${g.id}</span><b>${esc(g.name)}</b>
-          <span class="why">${why ? esc(why) : !p ? "not checked yet" : p.n ? `↑ ${p.n} waiting${p.s ? ` · ${p.s} security` : ""}` : "✓ up to date"}</span></label>`; }).join("")}</div>
+          <span class="why">${!why && g.plex && g.plex.streams !== 0 ? `<span title="Plex is in use, so it keeps its version this time. Everything else on the machine is updated.">▶ Plex in use, it waits · </span>` : ""}${why ? esc(why) : !p ? "not checked yet" : p.n ? `↑ ${p.n} waiting${p.s ? ` · ${p.s} security` : ""}` : "✓ up to date"}</span></label>`; }).join("")}</div>
       <div class="checkrow"><button class="btn sm" id="upCheck">↻ Check for updates now</button><span id="upChecked">${checkedText()}</span></div>
       <div class="dlg" style="padding:0"><div class="btns" style="margin:0">
         <button class="btn sm" id="upCancel">Cancel</button>
@@ -2083,7 +2232,7 @@ async function checkJob(passive){
   $("#runpill").classList.toggle("show", j.running && !S.job.open);
   if (!passive || S.job.open) renderJob(j);
   if (j.running || (!passive && !j.ended)) S.job.poll = setTimeout(() => checkJob(false), 1000);
-  else if (!passive && j.ended && S.job.wasRunning) { toast(j.error ? "The update failed" : "The update is complete", {bad:!!j.error}); poll(); }
+  else if (!passive && j.ended && S.job.wasRunning) { toast(j.error || (j.kind === "plex" && j.summary?.failed) ? "The update failed" : "The update is complete", {bad:!!j.error || (j.kind === "plex" && !!j.summary?.failed)}); poll(); }
   S.job.wasRunning = j.running;
 }
 const mmss = ms => { const t = Math.max(0, Math.round(ms/1000)); return `${String(Math.floor(t/60)).padStart(2,"0")}:${String(t%60).padStart(2,"0")}`; };
@@ -2106,7 +2255,8 @@ function renderJob(j){
   const pct = active.reduce((a, g) => a + (g.state === "ok" || g.state === "failed" ? 100 : g.state === "running" ? (g.pct || 0) : 0), 0) / total;
   const cur = gs.find(g => g.state === "running");
   const s = j.summary, failed = s?.failed || gs.filter(g => g.state === "failed").length;
-  $("#drTitle").textContent = j.running ? "Updating…" : "Update complete";
+  const plexJob = j.kind === "plex", pg = plexJob ? gs[0] : null, held = gs.filter(g => g.plexHeld);
+  $("#drTitle").textContent = plexJob ? (j.running ? "Updating Plex…" : failed ? "Plex was not updated" : "Plex is updated") : j.running ? "Updating…" : "Update complete";
 
   // top card
   const hero = $("#upHero");
@@ -2123,9 +2273,9 @@ function renderJob(j){
     const secs = (j.ended || Date.now()) - j.started;
     hero.innerHTML = `<svg class="check ${bad ? "bad" : ""}" viewBox="0 0 80 80"><circle cx="40" cy="40" r="36"/>${bad
         ? `<path d="M40 22v24M40 56v2"/>` : `<path d="M24 41l11 11 21-23"/>`}</svg>
-      <h4>${j.error ? "The update was interrupted" : bad ? `Done, but ${failed} ${failed === 1 ? "machine" : "machines"} failed` : "Everything is up to date 🎉"}</h4>
-      <p>${j.error ? esc(j.error) : bad ? "See the technical log below for details." : "Your machines are running the latest packages."}</p>
-      ${s ? `<div class="stats">
+      <h4>${j.error ? "The update was interrupted" : plexJob ? (bad ? "Plex needs a look" : `Plex ${esc(plexV(pg.plexVer))} is running 🎉`) : bad ? `Done, but ${failed} ${failed === 1 ? "machine" : "machines"} failed` : held.length ? "Done, Plex is waiting" : "Everything is up to date 🎉"}</h4>
+      <p>${j.error ? esc(j.error) : plexJob ? (bad ? esc(pg.reason || "") : "It answers again, so you can start watching.") : held.length && !bad ? `${esc(held[0].plexHeld)}, so Plex on ${esc(held[0].name)} kept its version. Everything else is updated.` : bad ? "See the technical log below for details." : "Your machines are running the latest packages."}</p>
+      ${s && !plexJob ? `<div class="stats">
         <div class="stat"><div class="sv">${s.ok}</div><div class="sk">updated</div></div>
         <div class="stat"><div class="sv">${s.upgraded}</div><div class="sk">packages</div></div>
         <div class="stat"><div class="sv">${mmss(secs)}</div><div class="sk">time</div></div>
@@ -2150,7 +2300,7 @@ function renderJob(j){
     el.className = "gu " + st.replace(" ", "-");
     el.querySelector(".gn").innerHTML = `${esc(g.name)}${g.reboot && !S.rebooted.has(g.id) ? `<span class="rb">⟳ reboot recommended</span>` : ""}`;
     const sub = st === "running" ? (g.phase || "")
-      : st === "ok" ? (g.upgraded ? `${g.upgraded} ${g.upgraded === 1 ? "package" : "packages"} updated` : "already up to date") + (g.ended ? ` · ${dur(g.ended - g.started)}` : "")
+      : st === "ok" ? (g.upgraded ? `${g.upgraded} ${g.upgraded === 1 ? "package" : "packages"} updated` : "already up to date") + (g.plexVer ? ` · version ${plexV(g.plexVer)}` : "") + (g.plexHeld ? " · Plex waits" : "") + (g.ended ? ` · ${dur(g.ended - g.started)}` : "")
       : st === "failed" ? (g.reason || "failed") : st === "skipped" ? (g.reason || "skipped") : "waiting in queue";
     el.querySelector(".gp").textContent = (g.ip ? g.ip + " · " : "") + sub;
     el.querySelector(".gpct").textContent = st === "running" ? `${Math.floor(g.pct || 0)}%` : "";
@@ -2308,7 +2458,8 @@ async function rebootGuest(g, onDone){
   needAuth(async () => {
     const self = g.enrolled && g.enrolled === location.hostname;
     const ok = await confirmBox(`Reboot ${g.name}?`,
-      (self ? "This is the dashboard itself, so this page will be unavailable for about 30 seconds and then reconnect. " : "")
+      (g.plex?.streams ? `${g.plex.streams} ${g.plex.streams === 1 ? "person is" : "people are"} watching Plex on this machine right now and will be cut off. ` : "")
+      + (self ? "This is the dashboard itself, so this page will be unavailable for about 30 seconds and then reconnect. " : "")
       + "Services on this machine will be unavailable for a short while (usually under a minute).", "Reboot");
     if (!ok) return;
     try {

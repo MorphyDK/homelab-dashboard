@@ -31,6 +31,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -795,6 +796,8 @@ def proxmox():
             g["rebootNeeded"] = bool(ra) and not (g["status"] == "running" and 0 < (g.get("uptime") or 0) < time.time() - ra)
             if not g["ips"] and e:
                 g["ips"] = [e["ip"]]
+            if e and g["status"] == "running":
+                g["plex"] = plex_view(str(g["id"]), e)
     return out
 
 
@@ -968,7 +971,7 @@ def clone_json(obj):
 # ---------------------------------------------------------------- guests (updates over SSH)
 
 KNOWN_DIR = os.path.join(STATE, "known_hosts.d")
-GUEST_SCRIPT_V = 5  # newest version of the update script in guest.sh
+GUEST_SCRIPT_V = 6  # newest version of the update script in guest.sh
 PENDING = os.path.join(STATE, "pending.json")
 CHECK_EVERY = 6 * 3600
 
@@ -1242,6 +1245,182 @@ def check_pending(only=None):
             _px["at"] = 0
 
 
+# ---------------------------------------------------------------- Plex Media Server
+# The guest script asks Plex on its own machine, so no Plex token is ever stored in or sent to the dashboard.
+# The "is anyone watching" lock is enforced by the guest script itself; what is shown here is a courtesy.
+
+PLEX_MIN_V = 6
+PLEX_EVERY = 30      # seconds between looks, and only while somebody has the dashboard open
+_plex = {}           # guest id -> {"at", "busy", "data"}; data is None when the machine has no Plex
+_plex_lock = threading.Lock()
+
+
+def _num(v):
+    try:
+        return max(0, int(v))
+    except (TypeError, ValueError):
+        return 0
+
+
+def plex_now(xml):
+    """What is playing, from Plex's /status/sessions. Only the fields below are kept."""
+    if not xml or "<!DOCTYPE" in xml or "<!ENTITY" in xml:
+        return []
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return []
+    out = []
+    for el in list(root)[:20]:
+        title, show = el.get("title") or "?", el.get("grandparentTitle")
+        if el.get("type") == "episode" and show:
+            s, n = el.get("parentIndex"), el.get("index")
+            code = f"S{_num(s):02d}E{_num(n):02d} · " if s and n else ""
+            title = f"{show} · {code}{title}"
+        elif show:
+            title = f"{show} · {title}"
+        elif el.get("year"):
+            title = f"{title} ({el.get('year')})"
+        user, player, tc = el.find("User"), el.find("Player"), el.find("TranscodeSession")
+        dur, off = _num(el.get("duration")), _num(el.get("viewOffset"))
+        how = "direct"
+        if tc is not None and "transcode" in (tc.get("videoDecision"), tc.get("audioDecision")):
+            how = "transcoding"
+            if tc.get("videoDecision") == "transcode" and (tc.get("transcodeHwEncoding") or tc.get("transcodeHwFullPipeline") == "1"):
+                how = "transcoding (hw)"
+        out.append({"title": title[:200], "user": ((user.get("title") if user is not None else "") or "")[:80],
+                    "player": ((player.get("title") or player.get("product") if player is not None else "") or "")[:80],
+                    "state": (player.get("state") if player is not None else "") or "playing", "how": how,
+                    "pct": round(min(100, off / dur * 100), 1) if dur else None,
+                    "left": max(0, (dur - off) // 1000) if dur else None})
+    return out
+
+
+def plex_parse(out):
+    """None = no Plex on the machine. Raises ValueError when the answer makes no sense."""
+    m = re.search(r"^@@PLEX (.*)$", out, re.M)
+    if not m:
+        raise ValueError("unexpected answer")
+    if m.group(1).strip() == "none":
+        return None
+    f = dict(x.split("=", 1) for x in m.group(1).split() if "=" in x)
+    n = f.get("streams", "?")
+    x = re.search(r"^@@PLEXNOW (.*)$", out, re.M)
+    return {"installed": f.get("installed", "")[:60], "latest": f.get("candidate", "")[:60], "newer": f.get("newer") == "1",
+            "source": f.get("source", "missing"), "held": f.get("held") == "1", "running": f.get("running") == "1",
+            "streams": int(n) if n.isdigit() else None, "now": plex_now(x.group(1)) if x else []}
+
+
+def plex_read(gid, e):
+    """Asks the machine right now (read-only) and remembers the answer."""
+    try:
+        p = subprocess.run(guest_cmd(gid, e["ip"], "plex"), capture_output=True, text=True, timeout=60, errors="replace")
+        data = plex_parse(p.stdout)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        with _plex_lock:
+            old = _plex.get(gid) or {}
+            d = dict(old["data"], streams=None, now=[], stale=True) if old.get("data") else None
+            # unknown is never shown as "nobody is watching"
+            _plex[gid] = {"at": time.time(), "busy": False, "data": d, "failed": True}
+        raise ValueError(f"{e['ip']} did not answer about Plex") from None
+    with _plex_lock:
+        _plex[gid] = {"at": time.time(), "busy": False, "data": data}
+    return data
+
+
+def _plex_bg(gid, e):
+    try:
+        plex_read(gid, e)
+    except Exception:  # noqa: BLE001
+        with _plex_lock:
+            _plex.setdefault(gid, {"at": time.time(), "data": None})["busy"] = False
+
+
+def plex_view(gid, e):
+    """The last known answer. Starts a fresh look in the background when it is old."""
+    if int(e.get("v", 1)) < PLEX_MIN_V:
+        return None
+    with _plex_lock:
+        c = _plex.setdefault(gid, {"at": 0.0, "busy": False, "data": None})
+        # machines without Plex are only asked once in a while
+        every = PLEX_EVERY if c["data"] or c.get("failed") else 1800
+        if not c["busy"] and time.time() - c["at"] > every:
+            c["busy"] = True
+            threading.Thread(target=_plex_bg, args=(gid, e), daemon=True).start()
+        return dict(c["data"], at=int(c["at"] * 1000)) if c["data"] else None
+
+
+def hide_viewers(px):
+    """Visitors who are not logged in see how many are watching, but not who or what."""
+    for g in px.get("guests") or []:
+        if g.get("plex"):
+            g["plex"]["now"] = []
+    return px
+
+
+def _plex_guest(guest_id):
+    gid = str(int(guest_id))
+    e = (load_config().get("guests") or {}).get(gid)
+    if not e:
+        raise ValueError("This machine is not set up from the dashboard")
+    if int(e.get("v", 1)) < PLEX_MIN_V:
+        raise ValueError("Update the machine's update script first (↻ Update script)")
+    return gid, e
+
+
+def plex_check(guest_id, full=False):
+    """A fresh look for the Plex window. full = also refresh the package lists first."""
+    gid, e = _plex_guest(guest_id)
+    if full:
+        _, r = _check_one((gid, e))
+        if r:
+            with _file_lock:
+                pend = read_json(PENDING, {})
+                pend[gid] = r
+                write_json(PENDING, pend, 0o644)
+    data = plex_read(gid, e)
+    with _px_lock:
+        _px["at"] = 0
+    return dict(data, at=int(time.time() * 1000)) if data else None
+
+
+def plex_busy_text(n):
+    if n is None:
+        return "Plex does not say whether anyone is watching, so the update stays locked"
+    return f"{n} {'person is' if n == 1 else 'people are'} watching right now, so the update is locked"
+
+
+def start_plex_update(guest_id):
+    gid, e = _plex_guest(guest_id)
+    d = plex_read(gid, e)
+    if not d:
+        raise ValueError("Plex Media Server is not installed on this machine")
+    if d["streams"] != 0:
+        raise ValueError(plex_busy_text(d["streams"]))
+    plan = [{"id": int(gid), "name": "Plex Media Server", "ip": e["ip"], "cmd": "plexupdate"}]
+    ok, err = _start_job(plan, "plex")
+    if not ok:
+        raise ValueError(err)
+
+
+def plex_fix_source(guest_id):
+    """Points apt on the machine at Plex's current official repository."""
+    gid, e = _plex_guest(guest_id)
+    with _job_lock:
+        if _job["running"]:
+            raise ValueError("An update is running. Try again when it is done.")
+    try:
+        p = subprocess.run(guest_cmd(gid, e["ip"], "plexrepo"), capture_output=True, text=True, timeout=240)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f"{e['ip']} did not finish in time") from None
+    if "@@BUSY" in p.stdout:
+        raise ValueError("The machine is busy with apt right now. Try again in a minute.")
+    if "@@PLEXSOURCE ok" not in p.stdout:
+        msg = (p.stdout or p.stderr).strip().splitlines()
+        raise ValueError(" · ".join(msg[-3:]) if msg else "unknown error")
+    return plex_check(gid, full=True)
+
+
 def _check_loop():
     time.sleep(120)
     while True:
@@ -1253,6 +1432,8 @@ def _check_loop():
 
 
 def forget_guest_files(gid):
+    with _plex_lock:
+        _plex.pop(str(gid), None)
     kh = os.path.join(KNOWN_DIR, str(int(gid)))
     if os.path.exists(kh):
         os.remove(kh)
@@ -1293,7 +1474,7 @@ def update_scripts():
 # ---------------------------------------------------------------- update job
 
 _job = {"id": 0, "running": False, "lines": [], "guests": {}, "order": [],
-        "started": None, "ended": None, "summary": None, "error": None}
+        "started": None, "ended": None, "summary": None, "error": None, "kind": "apt"}
 _job_lock = threading.Lock()
 
 
@@ -1319,11 +1500,15 @@ def start_update(ids):
             plan.append({"id": int(gid), "name": name, "skip": "is stopped"})
         else:
             plan.append({"id": int(gid), "name": name, "ip": e["ip"]})
+    return _start_job(plan)
+
+
+def _start_job(plan, kind="apt"):
     with _job_lock:
         if _job["running"]:
             return False, "An update is already running"
         _job.update(id=_job["id"] + 1, running=True, lines=[], order=[], started=int(time.time() * 1000),
-                    ended=None, summary=None, error=None,
+                    ended=None, summary=None, error=None, kind=kind,
                     guests={str(p["id"]): {"id": p["id"], "name": p["name"], "state": "waiting"} for p in plan})
         _job["order"] = [str(p["id"]) for p in plan]
     threading.Thread(target=_run_update, args=(plan,), daemon=True).start()
@@ -1361,8 +1546,11 @@ class AptProgress:
         elif line.startswith("Calculating upgrade"):
             self.phase, self.pct = "calculating upgrade", 18
         elif (m := re.match(r"^(\d+) upgraded, (\d+) newly installed", line)):
+            first = self.total is None      # machines with Plex download first and install afterwards: two summaries
             self.total = int(m.group(1)) + int(m.group(2))
-            if self.total == 0:
+            if not first and self.total:
+                self.pct = max(self.pct, 55)
+            elif self.total == 0:
                 self.phase, self.pct = "already up to date", 99
             else:
                 self.phase, self.pct = f"{self.total} packages to update", 20
@@ -1400,9 +1588,9 @@ def _run_update(plan):
             prog = AptProgress()
             _set_guest(p["id"], state="running", ip=p["ip"], started=started, phase=prog.phase, pct=prog.pct, pkg="")
             _job_line(f"━━━ {p['name']} ({p['ip']}) ━━━")
-            reboot, busy = False, False
+            reboot, busy, watching, down, extra = False, False, None, False, {}
             try:
-                proc = subprocess.Popen(guest_cmd(p["id"], p["ip"], "run"), stdout=subprocess.PIPE,
+                proc = subprocess.Popen(guest_cmd(p["id"], p["ip"], p.get("cmd", "run")), stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT, text=True, bufsize=1, errors="replace")
                 for raw in proc.stdout:
                     line = raw.rstrip("\n")
@@ -1412,6 +1600,21 @@ def _run_update(plan):
                     if line.strip() == "@@BUSY":
                         busy = True
                         continue
+                    if (m := re.match(r"@@PLEX(BUSY|HELD|VER|START|DOWN)\b ?(\S*)$", line.strip())):
+                        what, val = m.groups()
+                        streams = int(val) if val.isdigit() else None
+                        if what == "BUSY":
+                            watching = plex_busy_text(streams)
+                        elif what == "HELD":
+                            extra["plexHeld"] = plex_busy_text(streams).split(", so ")[0]
+                            _job_line("Plex is in use: it keeps its version this time, everything else is updated")
+                        elif what == "VER":
+                            extra["plexVer"] = val[:60]
+                        elif what == "DOWN":
+                            down = True
+                        else:
+                            _set_guest(p["id"], phase="waiting for Plex to come back", pct=99, pkg="")
+                        continue
                     if prog.feed(line):
                         _set_guest(p["id"], phase=prog.phase, pct=prog.pct, pkg=prog.pkg, total=prog.total)
                     _job_line(line)
@@ -1419,6 +1622,10 @@ def _run_update(plan):
                 reason = None
                 if busy:
                     rc, reason = 1, "the machine is already running an update"
+                elif watching:
+                    rc, reason = 1, watching
+                elif down:
+                    rc, reason = 1, "Plex was updated but has not answered for 2 minutes - check it"
                 elif rc == 255:
                     reason = "could not connect (SSH)"
                 elif rc != 0:
@@ -1431,7 +1638,7 @@ def _run_update(plan):
             upgraded = prog.total or 0
             _set_guest(p["id"], state="ok" if ok else "failed", upgraded=upgraded if ok else 0, reboot=reboot,
                        reason=reason, pct=100, phase="done" if ok else "failed", pkg="",
-                       pkgs=prog.pkgs, ended=int(time.time() * 1000))
+                       pkgs=prog.pkgs, ended=int(time.time() * 1000), **extra)
             done["ok" if ok else "failed"] += 1
             done["upgraded"] += upgraded if ok else 0
             if reboot:
@@ -1440,10 +1647,16 @@ def _run_update(plan):
             _job["summary"] = done
             ok_ids = [g["id"] for g in _job["guests"].values() if g.get("state") == "ok"]
             reboot_ids = [g["id"] for g in _job["guests"].values() if g.get("state") == "ok" and g.get("reboot")]
-        mark_reboot(reboot_ids, ok_ids)
+            plex_job = _job["kind"] == "plex"
+        with _plex_lock:
+            for p in plan:      # look again at once: the version has changed
+                if str(p["id"]) in _plex:
+                    _plex[str(p["id"])]["at"] = 0.0
+        if not plex_job:
+            mark_reboot(reboot_ids, ok_ids)
         with _file_lock:
             pend = read_json(PENDING, {})
-            for gid in ok_ids:
+            for gid in [] if plex_job else ok_ids:
                 pend[str(gid)] = {"n": 0, "s": 0, "reboot": gid in reboot_ids, "at": int(time.time())}
             write_json(PENDING, pend, 0o644)
         # a fresh check right after the update finds packages that can now be autoremoved
@@ -1463,7 +1676,7 @@ def _run_update(plan):
 def job_view(since):
     with _job_lock:
         return {"id": _job["id"], "running": _job["running"], "started": _job["started"], "ended": _job["ended"],
-                "summary": _job["summary"], "error": _job["error"],
+                "summary": _job["summary"], "error": _job["error"], "kind": _job["kind"],
                 "guests": [_job["guests"][k] for k in _job["order"]],
                 "total": len(_job["lines"]), "lines": _job["lines"][since:] if since >= 0 else []}
 
@@ -2877,7 +3090,8 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/services":
                 return self._json(_public_services(load_services(), self._authed()))
             if path == "/api/proxmox":
-                return self._json(proxmox())
+                px = proxmox()
+                return self._json(px if self._authed() else hide_viewers(px))
             if path == "/api/version":
                 return self._json(version_info(force=q.get("check") == "1"))
             if path == "/api/update":
@@ -3018,6 +3232,16 @@ class Handler(SimpleHTTPRequestHandler):
                 if not re.fullmatch(r"\d{1,9}", gid):
                     return self._json({"error": "Invalid machine"}, 400)
                 return self._json({"ok": True, "removed": autoremove_guest(gid)})
+            if path in ("/api/plex/check", "/api/plex/update", "/api/plex/source"):
+                gid = str(body.get("id", ""))
+                if not re.fullmatch(r"\d{1,9}", gid):
+                    return self._json({"error": "Invalid machine"}, 400)
+                if path == "/api/plex/update":
+                    start_plex_update(gid)
+                    return self._json({"ok": True})
+                if path == "/api/plex/source":
+                    return self._json({"ok": True, "plex": plex_fix_source(gid)})
+                return self._json({"ok": True, "plex": plex_check(gid, full=bool(body.get("full")))})
             if path == "/api/guests/check":
                 threading.Thread(target=check_pending, daemon=True).start()
                 return self._json({"ok": True})
