@@ -1373,11 +1373,12 @@ def plex_check(guest_id, full=False):
     gid, e = _plex_guest(guest_id)
     if full:
         _, r = _check_one((gid, e))
-        if r:
-            with _file_lock:
-                pend = read_json(PENDING, {})
-                pend[gid] = r
-                write_json(PENDING, pend, 0o644)
+        if not r:
+            raise ValueError("Could not check for a new version. The machine may be busy with apt - try again in a minute.")
+        with _file_lock:
+            pend = read_json(PENDING, {})
+            pend[gid] = r
+            write_json(PENDING, pend, 0o644)
     data = plex_read(gid, e)
     with _px_lock:
         _px["at"] = 0
@@ -1388,6 +1389,20 @@ def plex_busy_text(n):
     if n is None:
         return "Plex does not say whether anyone is watching, so the update stays locked"
     return f"{n} {'person is' if n == 1 else 'people are'} watching right now, so the update is locked"
+
+
+def plex_lock_reason(guest_id):
+    """Asks the machine right before an ordinary update. Text = people are watching, so leave the whole machine alone.
+    If Plex does not answer, the update goes on and the guest script keeps the Plex package itself out of it."""
+    gid = str(int(guest_id))
+    e = (load_config().get("guests") or {}).get(gid)
+    if not e or int(e.get("v", 1)) < PLEX_MIN_V:
+        return None
+    try:
+        d = plex_read(gid, e)
+    except ValueError:
+        return None
+    return plex_busy_text(d["streams"]).split(", so ")[0] if d and d["streams"] else None
 
 
 def start_plex_update(guest_id):
@@ -1582,6 +1597,13 @@ def _run_update(plan):
         for p in plan:
             if p.get("skip"):
                 _set_guest(p["id"], state="skipped", reason=p["skip"], pct=100)
+                done["skipped"] += 1
+                continue
+            locked = plex_lock_reason(p["id"]) if p.get("cmd", "run") == "run" else None
+            if locked:
+                _job_line(f"━━━ {p['name']} ({p['ip']}) ━━━")
+                _job_line(f"Skipped: {locked} (Plex)")
+                _set_guest(p["id"], state="skipped", reason=f"locked: {locked}", plexLocked=locked, pct=100)
                 done["skipped"] += 1
                 continue
             started = int(time.time() * 1000)

@@ -405,6 +405,7 @@
   .pa.go1{background:#e5a00d;color:#1a1200}
   .pa.lock{border-color:var(--line-2);color:var(--muted)}
   .pa.fix{border-color:rgba(251,191,36,.45);color:var(--warn-t)}
+  .btn.locked{gap:6px} .btn.locked svg{width:14px;height:14px}
   .eq{display:inline-flex;align-items:flex-end;gap:2px;width:14px;height:14px;flex:none}
   .eq i{flex:1;height:100%;border-radius:1px;background:#e5a00d;transform-origin:bottom;transform:scaleY(.35)}
   .eq.on i{animation:eq 1s ease-in-out infinite alternate}
@@ -416,6 +417,8 @@
   .plexver div{display:flex;flex-direction:column;gap:2px}
   .plexver small{font-size:12px;color:var(--muted)} .plexver b{font-family:var(--mono);font-size:14px}
   .plexver .arr{color:var(--dim)} .plexver .new{color:#e5a00d} html[data-theme=light] .plexver .new{color:#8a5f00}
+  .plexres{display:flex;align-items:center;gap:8px;margin:-4px 2px 12px;font-size:13px;color:var(--muted)}
+  .plexres.good{color:var(--up)} .plexres.new{color:#e5a00d;font-weight:600} html[data-theme=light] .plexres.new{color:#8a5f00}
   .plexlock{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:12px;font-size:13.5px;line-height:1.45;margin-bottom:12px;border:1px solid}
   .plexlock.no{background:rgba(251,191,36,.08);border-color:rgba(251,191,36,.35)}
   .plexlock.yes{background:rgba(52,211,153,.08);border-color:rgba(52,211,153,.35)}
@@ -1458,10 +1461,13 @@ function banner(kind, html){
 
 /* ================================================================ Proxmox */
 const isWin = g => (g.ostype || "").startsWith("win");
+// While someone is watching Plex, the whole machine is left alone (the server checks again before it starts)
+const plexLocked = g => !!g.plex?.streams;
 function updatable(g){
   if (isWin(g)) return "Windows is not updated from here";
   if (!g.enrolled) return "not set up for updates yet";
   if (g.status !== "running") return "is stopped";
+  if (plexLocked(g)) return `🔒 locked: ${g.plex.streams} watching Plex`;
   return null;
 }
 // The console is Proxmox's own page and needs a Proxmox login in this browser: explain that once
@@ -1586,7 +1592,8 @@ function renderPx(){
     const cpuP = (g.cpu || 0) * 100, memP = g.maxmem ? g.mem / g.maxmem * 100 : 0;
     const why = updatable(g);
     const updBtn = !S.me.auth || isWin(g) ? ""
-      : g.enrolled ? (run ? `<button class="btn sm" data-upd title="apt update + upgrade">Update</button>` : "")
+      : g.enrolled ? (run ? (plexLocked(g) ? `<button class="btn sm locked" disabled title="Locked while someone is watching Plex">${SVG_LOCK}Update</button>`
+        : `<button class="btn sm" data-upd title="apt update + upgrade">Update</button>`) : "")
       : `<button class="btn sm" data-enroll title="Prepare the machine for updates">Set up updates</button>`;
     const rbBtn = S.me.auth && g.rebootNeeded && run ? `<button class="btn sm warn" data-reboot title="A reboot is recommended after the last update">⟳ Reboot</button>` : "";
     const oldScript = S.me.auth && g.enrolled && (g.scriptV || 1) < latestScriptV();
@@ -1763,12 +1770,12 @@ function plexRow(g){
     <span class="pm"><b>${!plexSrcBad(p) && p.newer && plexS(p.installed) !== plexS(p.latest) ? `New: ${esc(plexS(p.latest))}` : `Plex ${esc(plexS(p.installed))}`}</b>
     <small>${plexWatch(p)}${!plexSrcBad(p) && !p.newer ? " · up to date" : ""}</small></span>${act}</button>`;
 }
-const PL = {id:null, timer:null, busy:false, p:null};
+const PL = {id:null, timer:null, busy:false, p:null, at:0, res:"", checking:false};
 function openPlex(id){
   needAuth(() => {
     if (S.job.last?.running){ openDrawer(); renderJob(S.job.last); return; }
     const g = guestInfo(id);
-    Object.assign(PL, {id, busy:false, p:g.plex || null});
+    Object.assign(PL, {id, busy:false, p:g.plex || null, at:(g.pending?.at || 0) * 1000, res:"", checking:false});
     $("#plLead").textContent = `${g.type === "lxc" ? "CT" : "VM"} ${g.id} · ${g.name}`;
     $("#plErr").classList.remove("show");
     renderPlex(); $("#dlgPlex").showModal(); plexLook();
@@ -1779,17 +1786,19 @@ $("#dlgPlex").addEventListener("close", () => { clearTimeout(PL.timer); PL.id = 
 async function plexLook(full){
   clearTimeout(PL.timer);
   const id = PL.id; if (id == null) return;
+  let ok = false;
   try {
     const r = await api("api/plex/check", {method:"POST", body:{id, full:!!full}});
     if (PL.id !== id) return;
-    PL.p = r.plex; if (!PL.busy || full) $("#plErr").classList.remove("show");
+    ok = true; PL.p = r.plex; if (!PL.busy || full) $("#plErr").classList.remove("show");
   } catch (x){
     if (PL.id !== id) return;
-    if (PL.p) PL.p = {...PL.p, streams:null, now:[]};
+    if (PL.p && !full) PL.p = {...PL.p, streams:null, now:[]};
     plexErr(x.message);
   }
   if (!PL.busy || full) renderPlex();
   if (!PL.busy || full) PL.timer = setTimeout(() => plexLook(), 5000);
+  return ok;
 }
 function plexErr(m){ const el = $("#plErr"); el.textContent = m; el.classList.add("show"); }
 function renderPlex(){
@@ -1807,6 +1816,10 @@ function renderPlex(){
       ${p.source === "old" ? "It can also stop every other update on this machine. " : ""}Press <b>Set up Plex's update source</b> to use Plex's own current repository, the way Plex's guide describes.
       Plex keeps running and is not updated yet. The old files are backed up, and put back if the new source does not work.</div>`;
   else {
+    // the answer to "Check for a new version", and otherwise when it was last checked
+    h += PL.checking ? `<div class="plexres"><span class="spin"></span>Checking for a new version…</div>`
+      : PL.res ? `<div class="plexres ${p.newer ? "new" : "good"}">${p.newer ? `↑ Found a new version: ${esc(plexV(p.latest))}` : "✓ Checked just now: no new version available"}</div>`
+      : PL.at ? `<div class="plexres">Last checked ${ago(PL.at)}</div>` : "";
     h += busy ? `<div class="plexlock no">${SVG_LOCK}<span><b>${p.streams == null ? "Locked: Plex does not say if anyone is watching" : `Locked: ${p.streams} ${p.streams === 1 ? "person is" : "people are"} watching`}</b>${left != null ? `<br>About ${fmtLeft(left)} left of the longest one. ` : "<br>"}${p.streams == null ? "Is Plex starting up? The window keeps trying." : "The button unlocks by itself."}</span></div>`
       : `<div class="plexlock yes">${SVG_OPEN}<span>${p.running ? "Nobody is watching." : "Plex is stopped."}${p.newer ? " It is safe to update now." : ""}</span></div>`;
   }
@@ -1821,9 +1834,14 @@ function renderPlex(){
   $("#plCheck").disabled = PL.busy; $("#plCheck").style.display = bad ? "none" : "";
 }
 $("#plCheck").onclick = async () => {
-  const b = $("#plCheck"); PL.busy = true; renderPlex(); b.textContent = "Checking…";
-  await plexLook(true);
-  PL.busy = false; b.textContent = "↻ Check for a new version"; renderPlex();
+  const b = $("#plCheck"); const id = PL.id;
+  Object.assign(PL, {busy:true, checking:true, res:""}); $("#plErr").classList.remove("show"); renderPlex(); b.textContent = "Checking…";
+  const ok = await plexLook(true);
+  b.textContent = "↻ Check for a new version"; b.disabled = false;
+  if (PL.id !== id) return;
+  Object.assign(PL, {busy:false, checking:false, res:ok ? "done" : "", at:ok ? Date.now() : PL.at}); renderPlex();
+  // the answer stays for a minute, then it becomes "Last checked …"
+  if (ok){ const at = PL.at; setTimeout(() => { if (PL.id === id && PL.at === at){ PL.res = ""; renderPlex(); } }, 60000); }
 };
 $("#plGo").onclick = async () => {
   const id = PL.id, src = PL.p && plexSrcBad(PL.p);
@@ -2181,12 +2199,13 @@ function openUpdate(ids){
           <li>No machine is rebooted. You will be told if a reboot is recommended</li>
           <li>Only machines you have set up for updates. The Proxmox host and Windows are never touched</li></ul>
         ${skipped ? `<div class="eta">${skipped} ${skipped === 1 ? "machine is" : "machines are"} already up to date and left out. Tick ${skipped === 1 ? "it" : "them"} below to include ${skipped === 1 ? "it" : "them"} anyway.</div>` : `<div class="eta">Usually takes 1–3 minutes per machine. You can close this panel in the meantime.</div>`}</div>`
+      : list.some(g => g.enrolled && plexLocked(g)) ? `<div class="note">Someone is watching Plex right now, so there is nothing to update at the moment. It unlocks by itself when the last stream stops.</div>`
       : `<div class="note">None of the machines are set up for updates yet. Press <b>Set up updates</b> on a machine to get started. It only needs to be done once per machine.</div>`}
       <div class="plan">${list.map(g => { const why = updatable(g); const p = g.pending; return `
         <label class="prow ${why ? "no" : ""} ${!why && !pick.has(g.id) ? "off" : ""}">
           ${why ? `<span class="pchk"></span>` : `<input type="checkbox" class="pchk" data-gid="${g.id}" ${pick.has(g.id) ? "checked" : ""}>`}
           <span class="pid">${g.type === "lxc" ? "CT" : "VM"} ${g.id}</span><b>${esc(g.name)}</b>
-          <span class="why">${!why && g.plex && g.plex.streams !== 0 ? `<span title="Plex is in use, so it keeps its version this time. Everything else on the machine is updated.">▶ Plex in use, it waits · </span>` : ""}${why ? esc(why) : !p ? "not checked yet" : p.n ? `↑ ${p.n} waiting${p.s ? ` · ${p.s} security` : ""}` : "✓ up to date"}</span></label>`; }).join("")}</div>
+          <span class="why">${!why && g.plex && g.plex.streams == null ? `<span title="Plex does not say if anyone is watching, so Plex itself keeps its version. Everything else on the machine is updated.">Plex itself waits · </span>` : ""}${why ? esc(why) : !p ? "not checked yet" : p.n ? `↑ ${p.n} waiting${p.s ? ` · ${p.s} security` : ""}` : "✓ up to date"}</span></label>`; }).join("")}</div>
       <div class="checkrow"><button class="btn sm" id="upCheck">↻ Check for updates now</button><span id="upChecked">${checkedText()}</span></div>
       <div class="dlg" style="padding:0"><div class="btns" style="margin:0">
         <button class="btn sm" id="upCancel">Cancel</button>
@@ -2255,7 +2274,7 @@ function renderJob(j){
   const pct = active.reduce((a, g) => a + (g.state === "ok" || g.state === "failed" ? 100 : g.state === "running" ? (g.pct || 0) : 0), 0) / total;
   const cur = gs.find(g => g.state === "running");
   const s = j.summary, failed = s?.failed || gs.filter(g => g.state === "failed").length;
-  const plexJob = j.kind === "plex", pg = plexJob ? gs[0] : null, held = gs.filter(g => g.plexHeld);
+  const plexJob = j.kind === "plex", pg = plexJob ? gs[0] : null, held = gs.filter(g => g.plexHeld), lockd = gs.filter(g => g.plexLocked);
   $("#drTitle").textContent = plexJob ? (j.running ? "Updating Plex…" : failed ? "Plex was not updated" : "Plex is updated") : j.running ? "Updating…" : "Update complete";
 
   // top card
@@ -2273,8 +2292,8 @@ function renderJob(j){
     const secs = (j.ended || Date.now()) - j.started;
     hero.innerHTML = `<svg class="check ${bad ? "bad" : ""}" viewBox="0 0 80 80"><circle cx="40" cy="40" r="36"/>${bad
         ? `<path d="M40 22v24M40 56v2"/>` : `<path d="M24 41l11 11 21-23"/>`}</svg>
-      <h4>${j.error ? "The update was interrupted" : plexJob ? (bad ? "Plex needs a look" : `Plex ${esc(plexV(pg.plexVer))} is running 🎉`) : bad ? `Done, but ${failed} ${failed === 1 ? "machine" : "machines"} failed` : held.length ? "Done, Plex is waiting" : "Everything is up to date 🎉"}</h4>
-      <p>${j.error ? esc(j.error) : plexJob ? (bad ? esc(pg.reason || "") : "It answers again, so you can start watching.") : held.length && !bad ? `${esc(held[0].plexHeld)}, so Plex on ${esc(held[0].name)} kept its version. Everything else is updated.` : bad ? "See the technical log below for details." : "Your machines are running the latest packages."}</p>
+      <h4>${j.error ? "The update was interrupted" : plexJob ? (bad ? "Plex needs a look" : `Plex ${esc(plexV(pg.plexVer))} is running 🎉`) : bad ? `Done, but ${failed} ${failed === 1 ? "machine" : "machines"} failed` : lockd.length || held.length ? "Done, Plex is waiting" : "Everything is up to date 🎉"}</h4>
+      <p>${j.error ? esc(j.error) : plexJob ? (bad ? esc(pg.reason || "") : "It answers again, so you can start watching.") : lockd.length && !bad ? `${esc(lockd[0].plexLocked)}, so ${esc(lockd[0].name)} was left alone. Update it when the last stream stops.` : held.length && !bad ? `${esc(held[0].plexHeld)}, so Plex on ${esc(held[0].name)} kept its version. Everything else is updated.` : bad ? "See the technical log below for details." : "Your machines are running the latest packages."}</p>
       ${s && !plexJob ? `<div class="stats">
         <div class="stat"><div class="sv">${s.ok}</div><div class="sk">updated</div></div>
         <div class="stat"><div class="sv">${s.upgraded}</div><div class="sk">packages</div></div>

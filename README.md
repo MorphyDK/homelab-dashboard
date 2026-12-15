@@ -53,7 +53,7 @@ All containers and VMs appear by themselves through the Proxmox API: CPU, RAM, I
 See how many updates — and **security** updates — are waiting on each machine. Press **Update**: only machines with updates waiting are ticked, so up-to-date machines are skipped. Watch the progress live.
 
 ### ▶️ Plex, without cutting anyone off
-A machine with Plex Media Server gets its own Plex row: version, *update available* and how many are watching. Click it to see what is playing and to update **only Plex**. While anyone is watching, the button is **locked**, and it unlocks by itself when the last stream stops. If the machine still uses Plex's old, retired apt repository, one click sets up the current one.
+A machine with Plex Media Server gets its own Plex row: version, *update available* and how many are watching. Click it to see what is playing and to update **only Plex**. While anyone is watching, the button is **locked**, and so is the normal **Update** button for that machine. Both unlock by themselves when the last stream stops. If the machine still uses Plex's old, retired apt repository, one click sets up the current one.
 
 ### 🛡 Backups at a glance
 Every machine shows when it was last backed up (Proxmox Backup Server or any other backup storage): green when fresh, red when a backup **failed** — hover to see Proxmox's own error message. The Proxmox heading sums it up: *🛡 11/12 backed up · 1 failed*.
@@ -259,6 +259,7 @@ How `autoremove` is kept separate and safe:
 How the Plex commands are made safe:
 
 - **The lock sits on the machine, not in the browser.** The script asks Plex who is watching before *and* after the download, and stops if anyone is. Paused streams count too. If Plex runs but does not answer, that counts as *in use*.
+- **The normal update waits too.** Right before it starts on a machine with Plex, the dashboard asks who is watching and skips the whole machine if anyone is. If Plex does not answer, the machine is updated but the Plex package is left alone.
 - **No Plex token in the dashboard.** The script reads Plex's own token on the Plex machine, uses it there against `127.0.0.1`, and never sends it anywhere.
 - What is playing, and who is watching, is only shown when you are logged in. Visitors only see the number.
 - `plexrepo` follows [Plex's own guide](https://support.plex.tv/articles/235974187-enable-repository-updating-for-supported-linux-server-distributions/). The old apt files are saved in `/var/backups/` on the machine, and put back automatically if apt cannot read the new source.
