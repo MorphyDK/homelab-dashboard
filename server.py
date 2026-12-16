@@ -1873,6 +1873,46 @@ def _fetch_latest(repo, test_channel=False):
             _gh.update(at=time.time(), busy=False)
 
 
+_notes = {"at": 0.0, "key": "", "list": [], "error": None}
+_notes_lock = threading.Lock()
+
+
+def release_notes(frm, to):
+    """Release notes from GitHub for the versions after frm up to and including to (newest first).
+    Public information, cached for an hour. Pre-releases only count on the test channel."""
+    cfg = load_config()
+    repo, test = update_repo(cfg), bool(cfg.get("test_channel"))
+    if not repo:
+        return {"releases": [], "error": "GitHub updates are off"}
+    key = f"{repo}|{test}"
+    with _notes_lock:
+        fresh = _notes["key"] == key and time.time() - _notes["at"] < 3600 and _notes["list"]
+        rels = list(_notes["list"]) if fresh else None
+    if rels is None:
+        try:
+            req = urllib.request.Request(f"https://api.github.com/repos/{repo}/releases?per_page=30",
+                                         headers={"User-Agent": "homelab-dashboard", "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                raw = json.load(r)
+            rels = [{"tag": x["tag_name"], "name": str(x.get("name") or x["tag_name"])[:120],
+                     "body": str(x.get("body") or "")[:8000], "date": str(x.get("published_at") or "")[:10],
+                     "pre": bool(x.get("prerelease"))}
+                    for x in (raw if isinstance(raw, list) else [])
+                    if isinstance(x, dict) and not x.get("draft") and re.fullmatch(r"v\d+\.\d+\.\d+", str(x.get("tag_name") or ""))
+                    and (test or not x.get("prerelease"))]
+            with _notes_lock:
+                _notes.update(at=time.time(), key=key, list=rels, error=None)
+        except Exception:  # noqa: BLE001 - keep what we had, if anything
+            with _notes_lock:
+                rels = list(_notes["list"]) if _notes["key"] == key else []
+            if not rels:
+                return {"releases": [], "error": "Could not reach GitHub"}
+    lo, hi = vtuple(frm or "0.0.0"), vtuple(to or version())
+    out = [r for r in rels if lo < vtuple(r["tag"]) <= hi]
+    out.sort(key=lambda r: vtuple(r["tag"]), reverse=True)
+    return {"releases": out[:10], "repo": repo}
+
+
 def version_info(force=False):
     cfg = load_config()
     repo = update_repo(cfg)
@@ -3632,6 +3672,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(px if self._authed() else hide_viewers(px))
             if path == "/api/version":
                 return self._json(version_info(force=q.get("check") == "1"))
+            if path == "/api/changes":
+                v = lambda x: x if re.fullmatch(r"v?\d{1,4}\.\d{1,4}\.\d{1,4}", x or "") else ""
+                return self._json(release_notes(v(q.get("from", "")), v(q.get("to", "")) or version()))
             if path == "/api/update":
                 if not self._authed():
                     return self._json({"error": "You need to log in"}, 401)

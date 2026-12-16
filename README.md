@@ -94,6 +94,9 @@ Add it to your iPhone or Android home screen and it opens full screen with its o
 ### ✏️ Arrange it your way
 Unlock with Edit, drag cards, move whole sections (Proxmox too) and lock again. Works on your phone too. Every save is validated and backed up. Want it private? One switch makes everyone log in before they can even look. Fold away any section with one click (remembered per device), with smooth animations you can switch off. Pick a theme per device: **Midnight**, **Light**, **Windows 11** or **Matrix**.
 
+### 🎉 What's new, every time
+When a new version is ready, a glowing **New version** button appears in the corner: open it to read what you get, then update with one click. After an update (by hand or automatically at night), the dashboard greets you with the release notes the next time you open it. Click the version number at the bottom of the page to read them again. The notes come straight from the GitHub release, so writing good release notes is all it takes.
+
 ### 🚀 Self-updating
 The dashboard updates itself from GitHub releases at night, with automatic rollback if anything fails.
 

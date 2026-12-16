@@ -616,6 +616,33 @@
   @media (max-width:720px){ .wrap{padding-top:max(28px,calc(env(safe-area-inset-top) + 14px)) !important;padding-left:max(16px,env(safe-area-inset-left)) !important;padding-right:max(16px,env(safe-area-inset-right)) !important} .editbar{bottom:max(22px,calc(env(safe-area-inset-bottom) + 10px))} }
   @media (max-width:720px){ header{grid-template-columns:1fr;gap:18px}.clock{text-align:left} .editbar .info{display:none} .editbar{max-width:calc(100vw - 24px);flex-wrap:wrap;justify-content:center} .wrap{padding:28px 16px 120px} .kbd{display:none} }
   /* Animations off (Page settings, per device; default follows the system's "reduce motion") */
+  /* what's new */
+  #dlgNews{width:min(620px,calc(100vw - 32px));border-color:rgba(124,156,255,.55);animation:npulse 2.2s ease-in-out 0s 4}
+  @keyframes npulse{0%,100%{box-shadow:0 0 0 0 rgba(124,156,255,0),0 24px 70px rgba(0,0,0,.45)}
+                    50%{box-shadow:0 0 0 7px rgba(124,156,255,.22),0 0 46px rgba(139,92,246,.45)}}
+  .nhero{display:flex;align-items:center;gap:14px;margin-bottom:6px}
+  .nhero .nico{font-size:34px;line-height:1}
+  .nhero h3{margin:0;font-size:22px;background:linear-gradient(90deg,var(--title-a),var(--title-c));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .nhero small{display:block;color:var(--muted);font-size:13px;margin-top:3px}
+  .nlist:focus{outline:none} .nlist{max-height:min(60vh,520px);overflow:auto;margin:14px -6px 6px;padding:0 6px}
+  .nrel{border:1px solid var(--line);background:var(--panel);border-radius:14px;padding:14px 16px;margin-bottom:10px}
+  .nrel:first-child{border-color:rgba(124,156,255,.35);background:rgba(124,156,255,.06)}
+  .nrel .nh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+  .nrel .nv{font-family:var(--mono);font-weight:700;font-size:13px;padding:3px 9px;border-radius:999px;background:linear-gradient(90deg,var(--grad-a),var(--grad-b));color:#fff}
+  .nrel .nt{font-weight:600}
+  .nrel .nd{margin-left:auto;color:var(--dim);font-size:12px}
+  .nrel .npre{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid rgba(251,191,36,.5);color:var(--warn-t)}
+  .nbody{font-size:14px;line-height:1.6;color:var(--soft-t)}
+  .nbody ul{margin:4px 0;padding-left:20px} .nbody li{margin:3px 0}
+  .nbody h4{margin:10px 0 2px;font-size:13.5px;color:var(--text)} .nbody p{margin:6px 0}
+  .nbody code{font-family:var(--mono);font-size:12.5px;padding:1px 5px;border-radius:5px;background:rgba(var(--ink),.08)}
+  .nbody a{color:var(--acc-t)}
+  #newsPill{position:fixed;right:20px;bottom:20px;z-index:60;display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;border-radius:999px;
+            background:rgba(var(--surf),.96);border:1px solid rgba(124,156,255,.55);color:var(--text);font-size:14px;cursor:pointer;
+            box-shadow:0 12px 36px rgba(0,0,0,.35);animation:npill 2.4s ease-in-out infinite}
+  #newsPill b{font-weight:600} #newsPill .x{border:0;background:none;color:var(--muted);font-size:18px;cursor:pointer;padding:0 4px;line-height:1}
+  @keyframes npill{0%,100%{box-shadow:0 12px 36px rgba(0,0,0,.35),0 0 0 0 rgba(124,156,255,.45)}60%{box-shadow:0 12px 36px rgba(0,0,0,.35),0 0 0 10px rgba(124,156,255,0)}}
+  @media (max-width:640px){#newsPill{left:12px;right:12px;bottom:12px;justify-content:space-between}}
   html.noanim *,html.noanim *::before,html.noanim *::after{animation:none!important;transition:none!important}
   html.noanim .card.anim{opacity:1}
   html.noanim .spin{animation:sp .8s linear infinite!important}
@@ -886,6 +913,14 @@
   <div class="formerr" id="ntErr"></div>
   <div class="btns"><button type="button" class="btn sm" data-close>Close</button><button class="btn sm primary">Save</button></div>
 </form></dialog>
+
+<!-- what's new -->
+<dialog id="dlgNews"><div class="dlg">
+  <div class="nhero"><span class="nico" id="nwIco">🎉</span><div><h3 id="nwTitle"></h3><small id="nwSub"></small></div></div>
+  <div class="nlist" id="nwList"></div>
+  <div class="btns"><a class="btn sm left" id="nwAll" target="_blank" rel="noopener">All releases ↗</a><button type="button" class="btn sm" id="nwLater">Close</button><button type="button" class="btn sm primary" id="nwGo"></button></div>
+</div></dialog>
+<div id="newsPill" class="hide" role="button" tabindex="0"><span>✨ <b id="npTxt"></b> · See what's new</span><button class="x" id="npX" title="Hide until the next version" aria-label="Hide">×</button></div>
 
 <!-- console hint -->
 <dialog id="dlgConsole"><form class="dlg" method="dialog">
@@ -2726,7 +2761,7 @@ function footer(){
   if (v){
     if (knownVersion && knownVersion !== v.current){ location.reload(); return; }
     knownVersion = v.current;
-    parts.push(`<span>MorphyDK Homelab v${esc(v.current)}</span>`);
+    parts.push(`<button class="lnk" id="verNews" title="What's new in this version">MorphyDK Homelab v${esc(v.current)}</button>`);
     if (v.testChannel) parts.push(`<span class="testch" title="This dashboard also installs pre-releases (turned on with server.py --test-channel on)">TEST CHANNEL</span>`);
     const su = v.selfUpdate;
     if (v.requested || su?.state === "running") parts.push(`<span class="new">⟳ ${esc(su?.message || "Update started…")}</span>`);
@@ -2743,15 +2778,88 @@ function footer(){
   parts.push(`<span>/ search · R check · E edit</span>`);
   f.innerHTML = parts.join("<span>·</span>");
   const b = $("#selfUp");
-  if (b) b.onclick = async () => {
-    if (!await confirmBox(`Update to ${v.latest}?`, "The dashboard restarts for a moment. Your services and settings are kept, and if anything goes wrong it rolls back automatically.", "Update")) return;
-    try { await api("api/selfupdate", {method:"POST", body:{}}); toast("Update started"); setTimeout(() => loadVersion(), 1500); }
-    catch (err){ toast(err.message, {bad:true}); }
-  };
+  if (b) b.onclick = () => startSelfUpdate();
+  const vn = $("#verNews"); if (vn) vn.onclick = () => showNews("history", "0.0.0", v.current);
   const c = $("#verCheck"); if (c) c.onclick = () => { loadVersion(true); setTimeout(() => loadVersion(), 4000); toast("Checking GitHub…"); };
+  if (v) newsCheck();
 }
 function cmpVer(a, b){ const p = v => String(v).match(/\d+/g)?.map(Number) || [0]; const x = p(a), y = p(b);
   for (let i = 0; i < 3; i++){ if ((x[i]||0) !== (y[i]||0)) return (x[i]||0) - (y[i]||0); } return 0; }
+
+/* ================================================================ what's new (release notes from GitHub) */
+function mdLite(md){
+  const inline = t => esc(t)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, (m, a, u) => `<a href="${u}" target="_blank" rel="noopener">${a}</a>`);
+  const out = []; let list = false;
+  for (const raw of String(md || "").replace(/\r/g, "").split("\n")){
+    const l = raw.trim();
+    if (/^co-authored-by:/i.test(l)) continue;
+    const li = l.match(/^[-*•]\s+(.*)/), h = l.match(/^#{1,6}\s+(.*)/);
+    if (li){ if (!list){ out.push("<ul>"); list = true; } out.push(`<li>${inline(li[1])}</li>`); continue; }
+    if (list){ out.push("</ul>"); list = false; }
+    if (h) out.push(`<h4>${inline(h[1])}</h4>`);
+    else if (l) out.push(`<p>${inline(l)}</p>`);
+  }
+  if (list) out.push("</ul>");
+  return out.join("") || "<p>No notes for this version.</p>";
+}
+const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+let newsShown = false;
+async function showNews(mode, from, to){
+  let d; try { d = await api(`api/changes?from=${encodeURIComponent(from || "")}&to=${encodeURIComponent(to)}`); } catch { d = {releases:[]}; }
+  const rel = d.releases || [];
+  if (mode === "updated" && !rel.length) return false;        // nothing to tell (e.g. GitHub not reachable)
+  const v = S.ver;
+  $("#nwIco").textContent = mode === "updated" ? "🎉" : mode === "history" ? "📜" : "✨";
+  $("#nwTitle").textContent = mode === "updated" ? `Updated to v${String(to).replace(/^v/, "")}`
+    : mode === "history" ? "What's new" : `${v.latestPre ? "Test version" : "New version"} ${v.latest} is ready`;
+  $("#nwSub").textContent = mode === "updated" ? "Here is what's new." : mode === "history" ? `You have v${v.current}. The latest changes:`
+    : "Here is what you get. Your services and settings are kept.";
+  $("#nwList").innerHTML = rel.length ? rel.map(r => `<div class="nrel"><div class="nh"><span class="nv">${esc(r.tag)}</span>
+      ${r.name && r.name !== r.tag ? `<span class="nt">${esc(r.name.replace(/^v\d+\.\d+\.\d+\s*[·:\-–]?\s*/, ""))}</span>` : ""}
+      ${r.pre ? `<span class="npre">test version</span>` : ""}<span class="nd">${r.date ? new Date(r.date + "T12:00:00").toLocaleDateString(undefined, {day:"numeric", month:"short", year:"numeric"}) : ""}</span></div>
+      <div class="nbody">${mdLite(r.body)}</div></div>`).join("")
+    : `<div class="note">${esc(d.error || "No release notes found.")}</div>`;
+  const repo = d.repo || v.repo;
+  $("#nwAll").classList.toggle("hide", !repo); if (repo) $("#nwAll").href = `https://github.com/${repo}/releases`;
+  const go = $("#nwGo");
+  if (mode === "available" && S.me.auth){ go.classList.remove("hide"); go.textContent = `Update to ${v.latest}`; go.onclick = () => { $("#dlgNews").close(); startSelfUpdate(); }; }
+  else { go.classList.toggle("hide", mode === "available"); go.textContent = mode === "history" ? "Close" : "Nice!"; go.onclick = () => $("#dlgNews").close(); }
+  $("#nwLater").textContent = mode === "available" ? "Later" : "Close";
+  $("#nwLater").classList.toggle("hide", mode !== "available");
+  const dl = $("#dlgNews"); dl.style.animation = "none"; void dl.offsetWidth; dl.style.animation = "";
+  if (!dl.open) dl.showModal();
+  return true;
+}
+$("#nwLater").onclick = () => $("#dlgNews").close();
+$("#dlgNews").addEventListener("close", () => { if (S.ver) lsSet("hd-seen-ver", S.ver.current); });
+$("#newsPill").onclick = e => { if (e.target.closest(".x")) return; showNews("available", S.ver.current, S.ver.latest); };
+$("#newsPill").onkeydown = e => { if (e.key === "Enter") $("#newsPill").click(); };
+$("#npX").onclick = e => { e.stopPropagation(); lsSet("hd-news-hide", S.ver?.latest || ""); $("#newsPill").classList.add("hide"); };
+function newsCheck(){
+  const v = S.ver; if (!v || IS_FILE) return;
+  const su0 = v.selfUpdate;
+  let seen = lsGet("hd-seen-ver");
+  if (!seen && su0?.state === "done" && su0.to === v.current && su0.frm && Date.now() - su0.at < 3 * 86400000) seen = su0.frm;  // just updated, new device
+  if (!seen) lsSet("hd-seen-ver", v.current);                  // first visit on this device: nothing to show
+  else if (S.me.auth && !newsShown && cmpVer(v.current, seen) > 0 && !document.querySelector("dialog[open]")){
+    newsShown = true;
+    showNews("updated", seen, v.current).then(ok => { if (!ok) lsSet("hd-seen-ver", v.current); });
+  }
+  const su = v.selfUpdate, busy = v.requested || su?.state === "running";
+  const pill = S.me.auth && v.newer && !busy && lsGet("hd-news-hide") !== v.latest;
+  $("#newsPill").classList.toggle("hide", !pill);
+  if (pill) $("#npTxt").textContent = `${v.latestPre ? "Test version" : "New version"} ${v.latest}`;
+}
+async function startSelfUpdate(){
+  const v = S.ver;
+  if (!await confirmBox(`Update to ${v.latest}?`, "The dashboard restarts for a moment. Your services and settings are kept, and if anything goes wrong it rolls back automatically.", "Update")) return;
+  try { await api("api/selfupdate", {method:"POST", body:{}}); toast("Update started. What's new pops up when it is done."); $("#newsPill").classList.add("hide"); setTimeout(() => loadVersion(), 1500); }
+  catch (err){ toast(err.message, {bad:true}); }
+}
 
 /* ================================================================ keyboard */
 $("#q").addEventListener("input", () => filter());
