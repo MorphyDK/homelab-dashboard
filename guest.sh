@@ -49,7 +49,7 @@ command -v apt-get >/dev/null || die "Only Debian/Ubuntu (apt) is supported"
 step "Update script"
 cat > "$SCRIPT" <<'EOS'
 #!/bin/sh
-# Called ONLY by the dashboard's locked SSH key. Knows nine commands: hello, check, run, autoremove, reboot,
+# Called ONLY by the dashboard's locked SSH key. Knows ten commands: hello, check, count, run, autoremove, reboot,
 # plex, plexupdate, plexrepo and selfupdate.
 
 # ---- Plex helpers (do nothing on machines without Plex Media Server)
@@ -113,7 +113,7 @@ reboot_needed() {
 
 case "${SSH_ORIGINAL_COMMAND:-}" in
   hello)
-    echo "homelab-dashboard-update 7 $(hostname)" ;;
+    echo "homelab-dashboard-update 9 $(hostname)" ;;
   check)
     # Read-only: refreshes the package lists and COUNTS waiting updates. Installs nothing.
     exec 9>/run/homelab-dashboard-update.lock
@@ -122,6 +122,16 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     apt-get update -qq -o DPkg::Lock::Timeout=60 >/dev/null 2>&1 || true
     apt-get -s upgrade --with-new-pkgs 2>/dev/null | awk '/^Inst /{n++; if (tolower($0) ~ /security/) s++} END {printf "@@PENDING %d %d\n", n+0, s+0}'
     # Also only a simulation: which packages "apt autoremove" WOULD remove (old kernels, unused libraries)
+    apt-get -s autoremove 2>/dev/null | awk '/^Remv /{n++; if (n <= 40) l = l " " $2} END {printf "@@AUTOREMOVE %d%s\n", n+0, l}'
+    reboot_needed && echo "@@REBOOT"
+    exit 0 ;;
+  count)
+    # Read-only and quick: counts waiting updates from the package lists already on the machine (no download).
+    # Lets the dashboard notice within minutes that the machine was updated by hand.
+    exec 9>/run/homelab-dashboard-update.lock
+    flock -n 9 || { echo "@@BUSY"; exit 75; }
+    export LC_ALL=C
+    apt-get -s upgrade --with-new-pkgs 2>/dev/null | awk '/^Inst /{n++; if (tolower($0) ~ /security/) s++} END {printf "@@PENDING %d %d\n", n+0, s+0}'
     apt-get -s autoremove 2>/dev/null | awk '/^Remv /{n++; if (n <= 40) l = l " " $2} END {printf "@@AUTOREMOVE %d%s\n", n+0, l}'
     reboot_needed && echo "@@REBOOT"
     exit 0 ;;
@@ -142,6 +152,8 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
         { printf 'Package: plexmediaserver\nPin: version %s\nPin-Priority: 1001\n\n' "$pv"; cat /etc/apt/preferences 2>/dev/null; } > "$pin"
         chmod 644 "$pin"
         set -- "$@" -o "Dir::Etc::Preferences=$pin"
+        # While people watch, no service may be restarted by the update (needrestart): Plex keeps running untouched
+        export NEEDRESTART_SUSPEND=1 NEEDRESTART_MODE=l
         if apt-get "$@" -s upgrade --with-new-pkgs 2>/dev/null | grep -q '^Inst plexmediaserver '; then
           echo "Could not keep Plex out of the update while it is in use - nothing was installed"; rm -f "$pin"; exit 1
         fi

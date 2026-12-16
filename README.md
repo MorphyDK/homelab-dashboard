@@ -44,67 +44,58 @@
 <td width="50%" valign="top">
 
 ### 📡 Live status
-TCP checks of every service with response time and history. The **Services** counter shows how many respond: hover to see what is down, click to show only those. The page updates itself.
+TCP checks of every service with response time and history. The **Services** counter shows how many respond: hover to see what is down, click to show only those.
 
 ### 🖥️ Proxmox auto-discovery
-All containers and VMs appear by themselves through the Proxmox API: CPU, RAM, IP, uptime, running/stopped. Machines you delete disappear by themselves too. Your own services stay separate cards that you choose and arrange yourself.
+All containers and VMs appear by themselves through the Proxmox API: CPU, RAM, IP, uptime, running/stopped. Your own services stay separate cards you arrange yourself.
 
 ### ⬆️ One-click updates
-See how many updates — and **security** updates — are waiting on each machine. Press **Update**: only machines with updates waiting are ticked, so up-to-date machines are skipped. Watch the progress live.
+See how many updates (and **security** updates) wait on each machine. Press **Update**: only machines with updates are ticked. Watch it live.
 
 ### ▶️ Plex, without cutting anyone off
-A machine with Plex Media Server gets its own Plex row: version, *update available* and how many are watching. Click it to see what is playing and to update **only Plex**. While anyone is watching, the button is **locked**, and so is the normal **Update** button for that machine. Both unlock by themselves when the last stream stops. If the machine still uses Plex's old, retired apt repository, one click sets up the current one.
+Version, *update available* and who is watching. Update **only Plex** in one click. While anyone watches, Plex itself waits and nothing is restarted, but the machine's other updates (security too) still go in.
 
 ### 🛡 Backups at a glance
-Every machine shows when it was last backed up (Proxmox Backup Server or any other backup storage): green when fresh, red when a backup **failed** — hover to see Proxmox's own error message. The Proxmox heading sums it up: *🛡 11/12 backed up · 1 failed*.
+When each machine was last backed up: green when fresh, red when a backup **failed** (hover for Proxmox's own error).
 
-### 🧹 Clean up old packages
-When `apt autoremove` would free something (old kernels, unused libraries), the machine gets a **🧹 removable** chip. Click it, see exactly what goes, confirm. No logging in.
+### 🧹 Clean up and reboot
+A **🧹 removable** chip when `apt autoremove` would free old kernels or libraries, and a **⟳ Reboot** button after a kernel update (Debian and Ubuntu). Nothing ever reboots on its own.
 
-### 🔁 Reboot when needed
-If a kernel or libc update needs it, the machine gets a **Reboot** button. Nothing ever reboots on its own.
-
-### ⌨️ Console button
-Opens the built-in Proxmox web terminal (noVNC / xterm.js) for that exact guest.
+### ⏻ Turn your NAS on
+A NAS that is off gets a green **Turn on** button (Wake-on-LAN). The MAC address is found by itself while the NAS is on. Switch WOL on in the NAS once.
 
 ### 🔒 HTTPS in a few clicks
-Optional, off by default. The dashboard makes its own certificate, you trust it once per device, and you get the padlock. Plain `http://` keeps working until your own device has proved it trusts the certificate, so you can't lock yourself out.
+Optional. Its own certificate, trusted once per device. Plain `http://` keeps working until your device trusts it, so you can't lock yourself out.
+
+### 🚀 Self-updating, with what's new
+Updates itself from GitHub at night, with automatic rollback. A glowing **New version** button shows the release notes, and after an update you are greeted with them.
 
 </td>
 <td width="50%" valign="top">
 
 ### 💾 Storage and disk health
-Right inside the slim pve card: every Proxmox storage (local, local-lvm, PBS, NFS shares …) with an icon and a fill bar — amber at 85 %, red at 95 % — and a disk chip (*✓ 3 disks healthy*) that turns red if a disk's SMART health fails. Hover it to see every disk with its life left. Warnings also show in the Proxmox heading.
+Every Proxmox storage with a fill bar (amber at 85 %, red at 95 %) and a disk chip (*✓ 3 disks healthy*) that turns red if a disk's SMART health fails.
 
 ### 🟧 Proxmox host updates
-The pve card shows how many updates are waiting for the **host itself**, and tells you when a new kernel is installed but the host still needs a **reboot** to use it. Read-only: you still update the host in Proxmox, the dashboard never touches it.
+How many updates wait for the **host itself**, and when a new kernel needs a **reboot**. Read-only: the host is never touched.
 
-### 🗄 Synology NAS
-A compact card for your Synology over SNMP: health badge, DSM version and *update available*, temperature, one chip for all drives and one for the pools (hover for every disk with its temperature), and each volume with a fill bar. A crashed disk or a degraded pool turns the card red and names the problem.
+### 🗄 NAS over SNMP
+**Synology:** health, DSM version, temperature, every drive, pools and volumes; a crashed disk or degraded pool turns it red. **QNAP, TrueNAS, Unraid, ASUSTOR …:** online, uptime and space per volume.
 
 ### 🔋 UPS and Pi-hole at the top
-Battery, runtime, load and input voltage straight from your UPS network card (SNMP), in a slim panel next to the clock. During a power cut the battery drains live, a banner appears, and every outage is logged. Next to it, a Pi-hole panel shows today's queries, how many were blocked and the active clients (Pi-hole v6).
+Battery, runtime, load and voltage from your UPS card, live during a power cut, with every outage logged. Next to it: Pi-hole's queries, blocked and clients (v6).
 
 ### 🔔 Notifications on your phone
-Get a message through the free [ntfy](https://ntfy.sh) app when a service has been down for 2 minutes (and when it is back), when a Synology reports a failing disk or a degraded pool, when the power goes and the UPS takes over, when the Proxmox host stops answering or a machine that starts at boot has stopped, and once a day when updates are waiting. Quiet hours make them silent at night, except a power cut. A **🔔 Notifications** button at the top lets you tick exactly which cards and machines may send messages: a ✓ sends, a ✕ stays quiet (handy for a NAS that is often switched off). Something that is down is only reported once, also after the dashboard restarts. If the internet is down (a power cut often takes the router with it), messages wait and go out as soon as it is back.
+Through the free [ntfy](https://ntfy.sh) app: a service down for 2 minutes, a failing disk, a power cut, a stopped machine, updates waiting. Pick per card with ✓/✕, set quiet hours. Messages wait while the internet is down.
 
 ### 📱 An app on your phone
-Add it to your iPhone or Android home screen and it opens full screen with its own icon, like a real app.
+Add it to your home screen and it opens full screen with its own icon.
+
+### ⌨️ Console button
+Opens the Proxmox web terminal for that exact guest.
 
 ### ✏️ Arrange it your way
-Unlock with Edit, drag cards, move whole sections (Proxmox too) and lock again. Works on your phone too. Every save is validated and backed up. Want it private? One switch makes everyone log in before they can even look. Fold away any section with one click (remembered per device), with smooth animations you can switch off. Pick a theme per device: **Midnight**, **Light**, **Windows 11** or **Matrix**.
-
-### ⏻ Turn your NAS on from the dashboard
-A NAS card that is off gets a green **Turn on** button (Wake-on-LAN, only when you are logged in). You don't have to look up anything: while the NAS is on, the dashboard notes the MAC address of the network card that answers, so the button works the day it is off. Any other card can have the button too (Edit the card → *Power button*). Wake-on-LAN must be switched on in the machine itself once (Synology: Control Panel → Hardware & Power → General → Enable WOL on LAN 1), and the machine must be on the same network as the dashboard.
-
-### 🎄 Six themes
-Midnight, Light, Windows 11, Matrix (digital rain), **Fire** (glowing embers rising) and **Christmas** (falling snow and a string of lights). Chosen per device in Page settings. The moving effects stop when Animations are off.
-
-### 🎉 What's new, every time
-When a new version is ready, a glowing **New version** button appears in the corner: open it to read what you get, then update with one click. After an update (by hand or automatically at night), the dashboard greets you with the release notes the next time you open it. Click the version number at the bottom of the page to read them again. The notes come straight from the GitHub release, so writing good release notes is all it takes.
-
-### 🚀 Self-updating
-The dashboard updates itself from GitHub releases at night, with automatic rollback if anything fails.
+Unlock with Edit, drag cards and whole sections, change a card's type, lock again. Fold away sections. One switch makes it private. Six themes per device: **Midnight**, **Light**, **Windows 11**, **Matrix**, **Fire** and **Christmas** 🎄
 
 </td>
 </tr>
@@ -239,12 +230,13 @@ Each part of that `authorized_keys` line locks the key down:
 
 ### Everything the script can do (the complete list)
 
-The script reads the word the dashboard sent and accepts **only these nine**. Anything else is answered with `Rejected`.
+The script reads the word the dashboard sent and accepts **only these ten**. Anything else is answered with `Rejected`.
 
 | Command | What it does | Changes anything? |
 |---|---|---|
 | `hello` | Replies with the script version and hostname. Used for *Test and save*. | ❌ No |
 | `check` | Runs `apt-get update`, then **simulates** an upgrade (`apt-get -s upgrade`) and **counts** waiting packages and security updates. Also simulates `apt-get -s autoremove` to list packages that are no longer needed, and reports if a reboot is pending. | ❌ Installs and removes nothing |
+| `count` | Like `check`, but without `apt-get update`: only **counts** again from the package lists already on the machine. Used every 10 minutes for machines that have updates waiting. | ❌ Installs and removes nothing |
 | `run` | `apt-get update` + `apt-get upgrade --with-new-pkgs` (non-interactive). If Plex is in use on the machine, Plex keeps its version and everything else is updated. | ✅ Installs updates |
 | `autoremove` | `apt-get autoremove` (no `--purge`). Only sent when **you** press the 🧹 *removable* chip and confirm the list of packages. | ✅ Removes unused packages |
 | `reboot` | Reboots the machine. Only sent when **you** press *Reboot* and confirm. | ✅ Reboots |
@@ -271,7 +263,7 @@ How `autoremove` is kept separate and safe:
 How the Plex commands are made safe:
 
 - **The lock sits on the machine, not in the browser.** The script asks Plex who is watching before *and* after the download, and stops if anyone is. Paused streams count too. If Plex runs but does not answer, that counts as *in use*.
-- **The normal update waits too.** Right before it starts on a machine with Plex, the dashboard asks who is watching and skips the whole machine if anyone is. If Plex does not answer, the machine is updated but the Plex package is left alone.
+- **The normal update goes on, Plex waits.** If anyone is watching (or Plex does not answer), the machine's other updates, security updates included, are installed, but the Plex package keeps its version and the update may not restart any service, so nobody is cut off. Plex itself is updated the next time nobody is watching.
 - **No Plex token in the dashboard.** The script reads Plex's own token on the Plex machine, uses it there against `127.0.0.1`, and never sends it anywhere.
 - What is playing, and who is watching, is only shown when you are logged in. Visitors only see the number.
 - `plexrepo` follows [Plex's own guide](https://support.plex.tv/articles/235974187-enable-repository-updating-for-supported-linux-server-distributions/). The old apt files are saved in `/var/backups/` on the machine, and put back automatically if apt cannot read the new source.
@@ -294,7 +286,7 @@ sequenceDiagram
     participant Dash as Dashboard
     participant Guest as Each selected guest
 
-    Note over Dash,Guest: Every 6 hours (and after each run)
+    Note over Dash,Guest: Every hour (and after each run)
     Dash->>Guest: ssh … check
     Guest-->>Dash: @@PENDING 5 2  (5 updates, 2 security)
     Dash-->>You: chips on the cards + counter on the Update button
@@ -609,7 +601,7 @@ Status and Proxmox data: yes, for every container and VM. One-click updates: onl
 <details>
 <summary><b>How often does it check for updates?</b></summary>
 <br>
-Every 6 hours, after every update run, and when you press <i>Check for updates now</i> in the update window. A check only refreshes package lists and simulates; it installs nothing.
+Every hour, after every update run, and when you press <i>Check for updates now</i> in the update window. A check only refreshes package lists and simulates; it installs nothing. In between, every 10 minutes, machines that have updates waiting get a quick recount without downloading anything, so an update you did by hand over SSH disappears from the dashboard within minutes.
 </details>
 
 <details>

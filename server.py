@@ -1296,9 +1296,10 @@ def clone_json(obj):
 # ---------------------------------------------------------------- guests (updates over SSH)
 
 KNOWN_DIR = os.path.join(STATE, "known_hosts.d")
-GUEST_SCRIPT_V = 7  # newest version of the update script in guest.sh
+GUEST_SCRIPT_V = 9  # newest version of the update script in guest.sh
 PENDING = os.path.join(STATE, "pending.json")
-CHECK_EVERY = 6 * 3600
+CHECK_EVERY = 3600          # full check (fresh package lists) every hour
+QUICK_EVERY = 600           # quick recount on machines that have updates waiting (script v8+)
 
 
 def guest_cmd(guest_id, ip, command, first=False):
@@ -1376,6 +1377,22 @@ def reboot_guest(guest_id):
         raise ValueError(f"Reboot failed: {msg[-1] if msg else 'unknown error'}")
     with _px_lock:
         _px["at"] = 0
+    threading.Thread(target=_after_reboot, args=(str(int(guest_id)),), daemon=True).start()
+
+
+def _after_reboot(gid):
+    """A VM that reboots from inside keeps its Proxmox uptime, so ask the machine itself once it is back."""
+    time.sleep(45)
+    for _ in range(18):                                 # up to about 6 minutes
+        try:
+            check_pending(only={gid})
+        except Exception:  # noqa: BLE001
+            pass
+        if not ((load_config().get("guests") or {}).get(gid) or {}).get("reboot_at"):
+            with _px_lock:
+                _px["at"] = 0
+            return
+        time.sleep(20)
 
 
 def autoremove_guest(guest_id):
@@ -1524,10 +1541,11 @@ def _recheck_loop():
 _checking = {"busy": False, "at": 0.0}
 
 
-def _check_one(item):
+def _check_one(item, quick=False):
     gid, e = item
     try:
-        p = subprocess.run(guest_cmd(gid, e["ip"], "check"), capture_output=True, text=True, timeout=180)
+        cmd = "count" if quick and int(e.get("v", 1)) >= 8 else "check"
+        p = subprocess.run(guest_cmd(gid, e["ip"], cmd), capture_output=True, text=True, timeout=180)
     except (subprocess.TimeoutExpired, OSError):
         return gid, None
     m = re.search(r"@@PENDING (\d+) (\d+)", p.stdout)
@@ -1541,8 +1559,9 @@ def _check_one(item):
     return gid, r
 
 
-def check_pending(only=None):
-    """Asks guests (script v4+) how many updates are waiting. Read-only on the guests."""
+def check_pending(only=None, quick=False):
+    """Asks guests (script v4+) how many updates are waiting. Read-only on the guests.
+    quick: only recount from the lists already on the machine (script v8+), no download."""
     with _px_lock:
         if _checking["busy"]:
             return
@@ -1554,7 +1573,7 @@ def check_pending(only=None):
         if not guests:
             return
         with ThreadPoolExecutor(max_workers=6) as pool:
-            found = dict(pool.map(_check_one, guests.items()))
+            found = dict(pool.map(lambda it: _check_one(it, quick), guests.items()))
         with _file_lock:
             pend = read_json(PENDING, {})
             for gid, r in found.items():
@@ -1562,8 +1581,9 @@ def check_pending(only=None):
                     pend[gid] = r
             write_json(PENDING, pend, 0o644)
         needs = [int(g) for g, r in found.items() if r and r["reboot"]]
-        if needs:
-            mark_reboot(needs, [])
+        ok = [int(g) for g, r in found.items() if r and not r["reboot"]]
+        if needs or ok:
+            mark_reboot(needs, ok)                     # a machine that no longer needs it loses the reboot notice
     finally:
         with _px_lock:
             _checking.update(busy=False, at=time.time())
@@ -1763,12 +1783,23 @@ def plex_fix_source(guest_id):
 
 def _check_loop():
     time.sleep(120)
+    last_full = 0.0
     while True:
         try:
-            check_pending()
+            if time.time() - last_full >= CHECK_EVERY:
+                check_pending()
+                last_full = time.time()
+            else:
+                # Quick look at machines that still have updates waiting (updated by hand over SSH?)
+                pend = read_json(PENDING, {})
+                cfg_g = load_config().get("guests") or {}
+                waiting = {gid for gid, r in pend.items() if isinstance(r, dict) and (r.get("n") or r.get("reboot"))
+                           and int((cfg_g.get(gid) or {}).get("v", 1)) >= 8}
+                if waiting:
+                    check_pending(only=waiting, quick=True)
         except Exception:  # noqa: BLE001
             pass
-        time.sleep(CHECK_EVERY)
+        time.sleep(QUICK_EVERY)
 
 
 def forget_guest_files(gid):
@@ -1924,7 +1955,10 @@ def _run_update(plan):
                 _set_guest(p["id"], state="skipped", reason=p["skip"], pct=100)
                 done["skipped"] += 1
                 continue
-            locked = plex_lock_reason(p["id"]) if p.get("cmd", "run") == "run" else None
+            # An ordinary update goes on while people watch Plex: the guest script keeps the Plex package itself at its
+            # version and lets no service restart (script v9). Only machines with an older script are left alone.
+            e_v = int(((load_config().get("guests") or {}).get(str(p["id"])) or {}).get("v", 1))
+            locked = plex_lock_reason(p["id"]) if p.get("cmd", "run") == "run" and e_v < 9 else None
             if locked:
                 _job_line(f"━━━ {p['name']} ({p['ip']}) ━━━")
                 _job_line(f"Skipped: {locked} (Plex)")

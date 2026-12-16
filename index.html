@@ -1982,8 +1982,9 @@ function banner(kind, html){
 
 /* ================================================================ Proxmox */
 const isWin = g => (g.ostype || "").startsWith("win");
-// While someone is watching Plex, the whole machine is left alone (the server checks again before it starts)
-const plexLocked = g => !!g.plex?.streams;
+// While someone is watching Plex, only Plex itself keeps its version; everything else is updated (script v9).
+// A machine with an older script is still left alone as a whole.
+const plexLocked = g => !!g.plex?.streams && (g.scriptV || 1) < 9;
 function updatable(g){
   if (isWin(g)) return "Windows is not updated from here";
   if (!g.enrolled) return "not set up for updates yet";
@@ -2385,7 +2386,7 @@ $("#plGo").onclick = async () => {
 };
 function checkedText(){
   if (S.px?.checking) return "checking all machines…";
-  return S.px?.checkedAt ? `last checked ${ago(S.px.checkedAt)}` : "checked automatically every 6 hours";
+  return S.px?.checkedAt ? `last checked ${ago(S.px.checkedAt)}` : "checked automatically every hour";
 }
 function updateCount(){
   const n = (S.px?.guests || []).filter(g => g.enrolled && g.status === "running" && g.pending).reduce((a, g) => a + (g.pending.n || 0), 0);
@@ -2793,7 +2794,7 @@ function openUpdate(ids){
         <label class="prow ${why ? "no" : ""} ${!why && !pick.has(g.id) ? "off" : ""}">
           ${why ? `<span class="pchk"></span>` : `<input type="checkbox" class="pchk" data-gid="${g.id}" ${pick.has(g.id) ? "checked" : ""}>`}
           <span class="pid">${g.type === "lxc" ? "CT" : "VM"} ${g.id}</span><b>${esc(g.name)}</b>
-          <span class="why">${!why && g.plex && g.plex.streams == null ? `<span title="Plex does not say if anyone is watching, so Plex itself keeps its version. Everything else on the machine is updated.">Plex itself waits · </span>` : ""}${why ? esc(why) : !p ? "not checked yet" : p.n ? `↑ ${p.n} waiting${p.s ? ` · ${p.s} security` : ""}` : "✓ up to date"}</span></label>`; }).join("")}</div>
+          <span class="why">${!why && g.plex && g.plex.streams !== 0 ? `<span title="${g.plex.streams ? "Someone is watching" : "Plex does not say if anyone is watching"}, so Plex itself keeps its version and nothing is restarted. Everything else on the machine is updated.">Plex itself waits · </span>` : ""}${why ? esc(why) : !p ? "not checked yet" : p.n ? `↑ ${p.n} waiting${p.s ? ` · ${p.s} security` : ""}` : "✓ up to date"}</span></label>`; }).join("")}</div>
       <div class="checkrow"><button class="btn sm" id="upCheck">↻ Check for updates now</button><span id="upChecked">${checkedText()}</span></div>
       <div class="dlg" style="padding:0"><div class="btns" style="margin:0">
         <button class="btn sm" id="upCancel">Cancel</button>
