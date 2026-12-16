@@ -261,6 +261,15 @@ def validate_services(data, old_comm=None):
                 if not host:
                     raise ValueError(f"{where} needs an IP address to show Pi-hole's numbers")
                 item["pihole"] = True                           # service card that also shows Pi-hole's numbers
+            if it.get("wol") is False:
+                item["wol"] = False                             # power button switched off on purpose
+            elif it.get("wol") is True and item.get("host"):
+                item["wol"] = True                              # power button (Wake-on-LAN) when it is off
+                mac = norm_mac(it.get("mac"))
+                if it.get("mac") and not mac:
+                    raise ValueError(f"{where}: the MAC address must look like 00:11:32:AB:CD:EF")
+                if mac:
+                    item["mac"] = mac
             clean.append(item)
         out["groups"].append({"name": gname, "items": clean})
     px = data.get("pxPos")
@@ -709,6 +718,135 @@ def _ups_loop():
         time.sleep(UPS_POLL)
 
 
+# ---------------------------------------------------------------- Wake-on-LAN
+#
+# The power button on a card that is off. The MAC address is found by itself: when the dashboard talks to a
+# machine on the same network, Linux notes which network card answered for that IP (/proc/net/arp, readable by
+# everyone). The dashboard remembers it in macs.json while the machine is on, so the button works when it is off.
+
+MACS = os.path.join(STATE, "macs.json")
+MAC_RE = re.compile(r"^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$", re.I)
+_mac_at = [0.0]
+_wol_last = {}
+
+
+def norm_mac(v):
+    v = str(v or "").strip()
+    if not MAC_RE.match(v):
+        return ""
+    m = v.replace("-", ":").upper()
+    return "" if m in ("00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF") else m
+
+
+def arp_table():
+    """IP -> MAC for neighbours Linux knows right now (complete entries only)."""
+    out = {}
+    try:
+        with open("/proc/net/arp") as f:
+            next(f, None)
+            for line in f:
+                p = line.split()
+                if len(p) >= 4 and p[2] != "0x0":
+                    mac = norm_mac(p[3])
+                    if mac:
+                        out[p[0]] = mac
+    except OSError:
+        pass
+    return out
+
+
+def _ip_of(host):
+    try:
+        return socket.gethostbyname(host)
+    except OSError:
+        return ""
+
+
+def learn_macs(force_hosts=()):
+    """Remembers the MAC address of every card's machine that is on right now. Cheap; runs at most every 5 minutes
+    (or now for force_hosts, e.g. when the card's dialog opens)."""
+    if not force_hosts and time.time() - _mac_at[0] < 300:
+        return
+    _mac_at[0] = time.time()
+    arp = arp_table()
+    known = read_json(MACS, {})
+    known = known if isinstance(known, dict) else {}
+    changed = False
+    hosts = {it["host"] for g in load_services().get("groups", []) for it in g.get("items", []) if it.get("host")}
+    for host in hosts | set(force_hosts):
+        ip = _ip_of(host)
+        mac = arp.get(ip)
+        if mac and (known.get(host) or {}).get("mac") != mac:
+            known[host] = {"mac": mac, "ip": ip, "at": int(time.time())}
+            changed = True
+        elif mac and time.time() - (known.get(host) or {}).get("at", 0) > 86400:
+            known[host]["at"] = int(time.time()); changed = True
+    if changed:
+        with _file_lock:
+            write_json(MACS, dict(list(known.items())[-300:]), 0o600)
+
+
+def mac_detect(host, port=None):
+    """For the card dialog: touch the machine once so Linux learns its MAC, then read it."""
+    ip = _ip_of(host)
+    if not ip:
+        return {"mac": "", "error": "Could not find that host name"}
+    if ip not in arp_table():
+        for p in ([int(port)] if port else []) + [445, 22, 80, 443, 5000]:
+            try:
+                socket.create_connection((ip, p), timeout=0.6).close()
+                break
+            except OSError:
+                pass
+        time.sleep(0.2)
+    learn_macs(force_hosts=(host,))
+    k = read_json(MACS, {}).get(host) or {}
+    if k.get("mac"):
+        return {"mac": k["mac"], "seen": k.get("at")}
+    return {"mac": "", "error": "Not found. The machine must be on and on the same network as the dashboard"}
+
+
+NAS_RE = re.compile(r"synology|\bnas\b|\bds\d{3,4}|qnap|truenas|unraid|xpenology", re.I)
+
+
+def wol_on(it):
+    """A card has a power button when it is switched on, and by itself for a NAS (unless switched off)."""
+    if it.get("wol") is False or not it.get("host"):
+        return False
+    return it.get("wol") is True or it.get("type") == "synology" or bool(
+        NAS_RE.search(" ".join(str(it.get(k) or "") for k in ("name", "icon", "desc"))))
+
+
+def wol_send(host):
+    """Sends the magic packet for a card's machine. Returns the MAC used."""
+    item = next((it for g in load_services().get("groups", []) for it in g.get("items", [])
+                 if it.get("host") == host and wol_on(it)), None)
+    if not item:
+        raise ValueError("That card has no power button")
+    mac = item.get("mac") or (read_json(MACS, {}).get(host) or {}).get("mac") or ""
+    if not mac:
+        raise ValueError("The MAC address is not known yet. Turn the machine on once by hand, or type it on the card")
+    if time.time() - _wol_last.get(host, 0) < 5:
+        return mac
+    _wol_last[host] = time.time()
+    packet = b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+    targets = [("255.255.255.255", 9)]
+    ip = _ip_of(host)
+    if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", ip or ""):
+        targets += [(ip.rsplit(".", 1)[0] + ".255", 9), (ip.rsplit(".", 1)[0] + ".255", 7)]
+    sent = 0
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+        sk.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for t in targets:
+            try:
+                sk.sendto(packet, t); sent += 1
+            except OSError:
+                pass
+    if not sent:
+        raise OSError("The wake-up signal could not be sent from the dashboard")
+    return mac
+
+
 def status():
     with _status_lock:
         if _status_cache["data"] and time.time() - _status_cache["at"] < 5:
@@ -724,7 +862,11 @@ def status():
             ups = dict(_ups["data"])
         data = {"checkedAt": int(time.time() * 1000), "results": results, "ups": ups}
         _status_cache.update(at=time.time(), data=data)
-        return data
+    try:
+        learn_macs()
+    except Exception:  # noqa: BLE001 - never let this break the status
+        pass
+    return data
 
 
 # ---------------------------------------------------------------- Proxmox API (read-only)
@@ -3804,6 +3946,13 @@ class Handler(SimpleHTTPRequestHandler):
                 if not self._authed():
                     return self._json({"error": "You need to log in"}, 401)
                 return self._json(notify_view())
+            if path == "/api/wol":
+                if not self._authed():
+                    return self._json({"error": "You need to log in"}, 401)
+                host = q.get("host", "")
+                if not re.fullmatch(r"[A-Za-z0-9.\-]{1,253}", host):
+                    return self._json({"error": "Bad host"}, 400)
+                return self._json(mac_detect(host, q.get("port") if (q.get("port") or "").isdigit() else None))
         except Exception as exc:  # noqa: BLE001
             return self._json({"error": str(exc)}, 500)
         if path in ICONS or path == "/manifest.webmanifest":
@@ -4029,6 +4178,14 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": True})
             if path == "/api/notify":
                 return self._json({"ok": True, "notify": notify_save(body)})
+            if path == "/api/wol":
+                try:
+                    mac = wol_send(str(body.get("host") or ""))
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 400)
+                except OSError as exc:
+                    return self._json({"error": str(exc)}, 502)
+                return self._json({"ok": True, "mac": mac})
             if path == "/api/notify/test":
                 try:
                     notify_test()

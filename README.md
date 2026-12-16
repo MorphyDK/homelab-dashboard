@@ -94,6 +94,12 @@ Add it to your iPhone or Android home screen and it opens full screen with its o
 ### ✏️ Arrange it your way
 Unlock with Edit, drag cards, move whole sections (Proxmox too) and lock again. Works on your phone too. Every save is validated and backed up. Want it private? One switch makes everyone log in before they can even look. Fold away any section with one click (remembered per device), with smooth animations you can switch off. Pick a theme per device: **Midnight**, **Light**, **Windows 11** or **Matrix**.
 
+### ⏻ Turn your NAS on from the dashboard
+A NAS card that is off gets a green **Turn on** button (Wake-on-LAN, only when you are logged in). You don't have to look up anything: while the NAS is on, the dashboard notes the MAC address of the network card that answers, so the button works the day it is off. Any other card can have the button too (Edit the card → *Power button*). Wake-on-LAN must be switched on in the machine itself once (Synology: Control Panel → Hardware & Power → General → Enable WOL on LAN 1), and the machine must be on the same network as the dashboard.
+
+### 🎄 Six themes
+Midnight, Light, Windows 11, Matrix (digital rain), **Fire** (glowing embers rising) and **Christmas** (falling snow and a string of lights). Chosen per device in Page settings. The moving effects stop when Animations are off.
+
 ### 🎉 What's new, every time
 When a new version is ready, a glowing **New version** button appears in the corner: open it to read what you get, then update with one click. After an update (by hand or automatically at night), the dashboard greets you with the release notes the next time you open it. Click the version number at the bottom of the page to read them again. The notes come straight from the GitHub release, so writing good release notes is all it takes.
 
@@ -135,7 +141,7 @@ The dashboard updates itself from GitHub releases at night, with automatic rollb
 <br>
 
 <img src="docs/themes.png" alt="The four themes: Midnight, Light, Windows 11 and Matrix"><br>
-<sub><b>Themes</b> — Midnight, Light, Windows 11 and Matrix, chosen per device in Page settings</sub>
+<sub><b>Themes</b> — Midnight, Light, Windows 11 and Matrix (plus Fire and Christmas), chosen per device in Page settings</sub>
 
 <br><br>
 
@@ -558,6 +564,7 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 | **Synology** | SNMP GET/GETNEXT only (reading). The dashboard cannot change anything on the NAS. |
 | **UPS** | SNMP GET only (read-only community). There is no SET in the code, so the dashboard cannot change or switch off the UPS. |
 | **Pi-hole** | Reads the summary with a Pi-hole *app password*. App sessions cannot change Pi-hole's settings, and the dashboard only calls read endpoints. The app password is kept in `config.json` (readable only by the dashboard user), never in `services.json`, and is never sent to the browser. |
+| **Wake-on-LAN** | Only for the logged-in owner. It sends one standard wake-up packet on your own network and nothing else; it cannot turn anything off. MAC addresses are read from the container's own neighbour table (`/proc/net/arp`) and kept in `macs.json`. |
 | **Phone notifications** | Off by default. The dashboard only *sends* to ntfy and never receives anything from it. Messages hold names and states only ("Plex is down"), never passwords, IPs of your guests or keys. The topic is a 32-character random name kept in `config.json`, shown only to you when logged in. |
 | **The dashboard service** | Runs as its own system user `dashboard` without a login shell. |
 | **Self-update** | Runs as root, so it trusts nothing the web process can write: the GitHub repository comes from a root-owned file (`/etc/homelab-dashboard/update-repo`), code backups live in a root-only folder, and no symlinks are followed. The release tag must match `VERSION`. |

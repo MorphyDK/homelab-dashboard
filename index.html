@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#090b16">
-<script>try{var t=localStorage.getItem("hd-theme");if(t&&t!=="midnight")document.documentElement.dataset.theme=t;var m={light:"#f5f5f7",win11:"#1c1c1c",matrix:"#000000"};if(m[t])document.querySelector('meta[name=theme-color]').content=m[t];}catch(e){}</script>
+<script>try{var t=localStorage.getItem("hd-theme");if(t&&t!=="midnight")document.documentElement.dataset.theme=t;var m={light:"#f5f5f7",win11:"#1c1c1c",matrix:"#000000",fire:"#0b0504",xmas:"#06130d"};if(m[t])document.querySelector('meta[name=theme-color]').content=m[t];}catch(e){}</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -273,7 +273,7 @@
   .switch input::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .2s}
   .switch input:checked{background:var(--accent)}
   .switch input:checked::after{transform:translateX(18px)}
-  .switch span{flex:1;line-height:1.45} #ntBody .field label.switch{display:flex;align-items:flex-start} #ntBody label.switch input{margin-top:-1px}
+  .switch span{flex:1;line-height:1.45} #ntBody .field label.switch,#wolFields .field label.switch{display:flex;align-items:flex-start} #ntBody label.switch input,#wolFields label.switch input{margin-top:-1px;flex:none}
 
   /* ---------- update panel ---------- */
   .drawer{position:fixed;top:0;right:0;bottom:0;width:min(680px,100vw);background:rgba(var(--surf),.97);border-left:1px solid var(--line-2);
@@ -659,12 +659,69 @@
   .who .wt{min-width:0;flex:1} .who .wn{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .who .ws{display:block;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .who.na{cursor:default;opacity:.5} .who.na .wm{background:rgba(var(--ink),.15)}
+  .wolbtn{display:inline-flex;align-items:center;gap:6px;margin-left:6px;height:24px;padding:0 10px;border-radius:999px;border:1px solid rgba(74,222,128,.45);
+          background:rgba(74,222,128,.12);color:var(--ok-t);font:600 11.5px var(--sans);letter-spacing:.02em;cursor:pointer;white-space:nowrap}
+  .wolbtn:hover{background:rgba(74,222,128,.22)} .wolbtn:disabled{opacity:.7;cursor:default}
+  .wolbtn.busy{animation:npill 1.6s ease-in-out infinite}
+  .wolbtn.big{height:32px;padding:0 14px;font-size:13px;margin:2px 0 0}
+  .sy-wol:empty{display:none}
   html.noanim *,html.noanim *::before,html.noanim *::after{animation:none!important;transition:none!important}
   html.noanim .card.anim{opacity:1}
   html.noanim .spin{animation:sp .8s linear infinite!important}
   html.noanim .check circle,html.noanim .check path{stroke-dashoffset:0}
 
   /* ================================================================ themes (per device, Page settings) */
+  /* Christmas: deep green and red, gold title, falling snow and a string of lights */
+  html[data-theme=xmas]{
+    --bg:#06130d; --panel:rgba(10,32,22,.70); --panel-2:rgba(16,44,30,.80); --solid:#0a1c14; --surf:10,28,20;
+    --line:rgba(255,255,255,.10); --line-2:rgba(245,197,66,.30); --ink:235,245,240;
+    --text:#f5fbf7; --muted:#b9d3c4; --dim:#7fa08e;
+    --up:#4ade80; --slow:#fbbf24; --down:#ff5a5f; --unknown:#7fa08e;
+    --accent:#e23b3b; --accent-2:#f5c542;
+    --ok-t:#6ee79a; --bad-t:#ff8a8a; --warn-t:#ffd166; --acc-t:#ffd166; --soft-t:#d7e9de;
+    --card-shadow:0 10px 30px rgba(0,0,0,.4); --blob-op:.35;
+    --grad-a:#c81d25; --grad-b:#e23b3b; --title-a:#fff3c4; --title-c:#f5c542;
+  }
+  html[data-theme=xmas] body{background:radial-gradient(1100px 700px at 10% -10%,#123a26 0%,transparent 60%),radial-gradient(900px 600px at 100% 0%,#4a0d12 0%,transparent 55%),#06130d}
+  html[data-theme=xmas] .b1{background:#166534} html[data-theme=xmas] .b2{background:#991b1b} html[data-theme=xmas] .b3{background:#14532d}
+  html[data-theme=xmas] .grid{display:none}
+  html[data-theme=xmas] .card::before{background:radial-gradient(420px circle at var(--mx) var(--my),rgba(245,197,66,.10),transparent 45%)}
+  html[data-theme=xmas] .card:hover{border-color:rgba(245,197,66,.45)}
+  html[data-theme=xmas] .btn.primary{background:#c81d25;color:#fff;border-color:transparent}
+  html[data-theme=xmas] h1{filter:drop-shadow(0 0 16px rgba(245,197,66,.25))}
+  html[data-theme=xmas] #rain{display:block;opacity:.95}
+  #lights{display:none;position:absolute;left:0;right:0;top:0;height:54px;z-index:5;pointer-events:none;overflow:hidden}
+  html[data-theme=xmas] #lights{display:block}
+  #lights svg{width:100%;height:54px;display:block}
+  #lights .wire{fill:none;stroke:#1f2d24;stroke-width:2}
+  #lights .bulb{animation:twinkle 2.4s ease-in-out infinite}
+  @keyframes twinkle{0%,100%{opacity:1}50%{opacity:.35}}
+  html.noanim #lights .bulb{animation:none}
+  html[data-theme=xmas] .wrap{padding-top:66px}
+  @media (max-width:720px){ #lights{height:44px} #lights svg{height:44px} html[data-theme=xmas] .wrap{padding-top:58px!important} }
+
+  /* Fire: warm dark, glowing embers rising from the bottom */
+  html[data-theme=fire]{
+    --bg:#0b0504; --panel:rgba(30,12,6,.66); --panel-2:rgba(48,18,8,.78); --solid:#160805; --surf:26,10,5;
+    --line:rgba(255,122,48,.17); --line-2:rgba(255,140,60,.34); --ink:255,170,110;
+    --text:#fff4ea; --muted:#f0b48c; --dim:#a8735a;
+    --up:#4ade80; --slow:#fbbf24; --down:#ff4d4d; --unknown:#a8735a;
+    --accent:#ff6a1a; --accent-2:#ffb300;
+    --ok-t:#6ee79a; --bad-t:#ff7a6b; --warn-t:#ffc65c; --acc-t:#ffa560; --soft-t:#f7d2b8;
+    --card-shadow:0 0 0 1px rgba(255,106,26,.05),0 10px 30px rgba(0,0,0,.45),0 0 26px rgba(255,90,20,.07); --blob-op:.5;
+    --grad-a:#ff3d00; --grad-b:#ffb300; --title-a:#ffe0a3; --title-c:#ff4d1a;
+  }
+  html[data-theme=fire] body{background:linear-gradient(to top,rgba(255,72,0,.22),rgba(255,72,0,0) 42%),#0b0504}
+  html[data-theme=fire] .b1{background:#c2410c;left:-12vw;top:auto;bottom:-24vw} html[data-theme=fire] .b2{background:#b91c1c;right:-10vw;top:auto;bottom:-20vw}
+  html[data-theme=fire] .b3{background:#f59e0b;left:28vw;bottom:-30vw;opacity:.32}
+  html[data-theme=fire] .grid{display:none}
+  html[data-theme=fire] .card::before{background:radial-gradient(420px circle at var(--mx) var(--my),rgba(255,110,30,.14),transparent 45%)}
+  html[data-theme=fire] .card:hover{border-color:rgba(255,140,60,.5);box-shadow:0 0 0 1px rgba(255,120,40,.15),0 12px 34px rgba(0,0,0,.5),0 0 34px rgba(255,90,20,.18)}
+  html[data-theme=fire] .btn.primary{background:linear-gradient(135deg,#ff3d00,#ff8a00);color:#fff;border-color:transparent}
+  html[data-theme=fire] h1{filter:drop-shadow(0 0 18px rgba(255,90,20,.35))}
+  html[data-theme=fire] dialog,html[data-theme=fire] .drawer{box-shadow:0 24px 70px rgba(0,0,0,.6),0 0 50px rgba(255,90,20,.12)}
+  html[data-theme=fire] #rain{display:block;opacity:.9}
+
   /* Light: calm, Mac-like */
   html[data-theme=light]{
     --bg:#f5f5f7; --panel:#ffffff; --panel-2:#f2f2f5; --solid:#ffffff; --surf:255,255,255;
@@ -743,6 +800,7 @@
 <body>
 <div class="bg"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="grid"></div></div>
 <canvas id="rain" aria-hidden="true"></canvas>
+<div id="lights" aria-hidden="true"></div>
 
 <div id="lock"><form class="lockcard" id="lockForm">
   <img src="icon-192.png" alt="">
@@ -853,6 +911,15 @@
         <div class="hint">Make it in Pi-hole: <b>Settings → Web interface / API</b> → switch <b>Basic</b> to <b>Expert</b> → <b>Configure app password</b> → copy it → <b>Enable new app password</b>. The dashboard keeps it on the server and never shows it again. It can only read; it cannot change Pi-hole's settings.</div></div>
       <button type="button" class="btn sm" id="piTest">Test connection</button>
       <div class="utest" id="piTestRes" style="margin-bottom:14px"></div>
+    </div>
+  </div>
+  <div id="wolFields" class="hide">
+    <div class="field"><label class="switch"><input type="checkbox" id="fWol"><span>Power button: turn it on from the dashboard when it is off (Wake-on-LAN)</span></label></div>
+    <div id="wolBody" class="hide">
+      <div class="field"><label for="fMac">MAC address</label>
+        <div style="display:flex;gap:8px"><input id="fMac" placeholder="found by itself" spellcheck="false" maxlength="17" style="font-family:var(--mono)"><button type="button" class="btn sm" id="macFind" style="height:42px">Find</button></div>
+        <div class="hint" id="macHint"></div></div>
+      <div class="note" style="margin:-4px 0 16px">Wake-on-LAN must also be on in the machine itself. Synology: <b>Control Panel → Hardware &amp; Power → General → Enable WOL on LAN 1</b>.</div>
     </div>
   </div>
   <div class="field"><label for="fIcon">Icon</label>
@@ -1209,6 +1276,50 @@ $("#whoSave").onclick = async () => {
   catch (err){ const e = $("#whoErr"); e.textContent = err.message; e.classList.add("show"); }
 };
 
+/* ================================================================ Wake-on-LAN (power button on a card that is off) */
+const NAS_RE = /synology|\bnas\b|\bds\d{3,4}|qnap|truenas|unraid|xpenology/i;
+function wolOn(it){
+  if (!it || it.wol === false || !it.host || it.type === "ups") return false;
+  return it.wol === true || it.type === "synology" || NAS_RE.test(`${it.name || ""} ${it.icon || ""} ${it.desc || ""}`);
+}
+async function wolFind(quiet){
+  const host = F("fHost").value.trim(), hint = $("#macHint");
+  if (!host){ hint.textContent = "Fill in the IP address first."; return; }
+  hint.textContent = "Looking…";
+  try {
+    const d = await api(`api/wol?host=${encodeURIComponent(host)}&port=${parseInt(F("fPort").value, 10) || ""}`);
+    if (d.mac){
+      if (!F("fMac").value.trim() || !quiet) F("fMac").placeholder = d.mac;
+      hint.innerHTML = F("fMac").value.trim() && F("fMac").value.trim().toUpperCase() !== d.mac
+        ? `Found <b>${esc(d.mac)}</b> on the network, but you typed another one. Leave the field empty to use the one found.`
+        : `✓ Found by itself: <b>${esc(d.mac)}</b> (the network card that answers on ${esc(host)}).`;
+    } else hint.textContent = (F("fMac").value.trim() ? "Using the address you typed. " : "") + (d.error || "Not found yet") + ". It is found by itself the next time the machine is on.";
+  } catch (err){ hint.textContent = err.message; }
+}
+function wolSection(open){
+  const t = F("fType").value;
+  $("#wolFields").classList.toggle("hide", t === "ups");
+  $("#wolBody").classList.toggle("hide", !F("fWol").checked || t === "ups");
+  if (open && F("fWol").checked && F("fHost").value.trim()) wolFind(true);
+}
+$("#fWol").addEventListener("change", () => { wolSection(false); if (F("fWol").checked) wolFind(true); });
+$("#macFind").onclick = () => wolFind(false);
+async function wakeUp(it, btn){
+  btn.disabled = true; btn.textContent = "Sending…";
+  try {
+    await api("api/wol", {method:"POST", body:{host:it.host}});
+    btn.textContent = "Starting…"; btn.classList.add("busy");
+    toast(`Wake-up signal sent to ${it.name}. ${it.type === "synology" || NAS_RE.test(it.name) ? "A NAS takes about 2–4 minutes to start." : "It may take a minute or two."}`, {ms:8000});
+    setTimeout(() => { btn.disabled = false; btn.classList.remove("busy"); btn.innerHTML = WOL_LABEL; }, 240000);
+  } catch (err){ btn.disabled = false; btn.innerHTML = WOL_LABEL; toast(err.message, {bad:true, ms:9000}); }
+}
+const WOL_LABEL = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></svg>Turn on`;
+function wolButton(c, isDown){
+  const b = c.el.querySelector("[data-wol]"); if (!b) return;
+  const show = isDown && S.me.auth && !S.editing && wolOn(c.it);
+  b.classList.toggle("hide", !show);
+}
+
 async function openTls(){
   $("#tlsErr").classList.remove("show");
   $("#dlgTls").showModal();
@@ -1342,6 +1453,8 @@ const THEMES = [
   {id:"light",    name:"Light",    sw:["#f5f5f7", "#ffffff", "#0071e3"], meta:"#f5f5f7"},
   {id:"win11",    name:"Windows 11", sw:["#1c1c1c", "#2b2b2b", "#60cdff"], meta:"#1c1c1c"},
   {id:"matrix",   name:"Matrix",   sw:["#000000", "#003b0f", "#00ff41"], meta:"#000000"},
+  {id:"fire",     name:"Fire",     sw:["#0b0504", "#ff3d00", "#ffb300"], meta:"#0b0504"},
+  {id:"xmas",     name:"Christmas", sw:["#06130d", "#c81d25", "#f5c542"], meta:"#06130d"},
 ];
 function themeNow(){ try { return localStorage.getItem("hd-theme") || "midnight"; } catch { return "midnight"; } }
 function setTheme(id){
@@ -1359,27 +1472,92 @@ function renderThemePicker(){
       <span class="sw" style="background:${t.sw[0]}"><i style="background:${t.sw[1]}"></i><i style="background:${t.sw[2]}"></i></span>${t.name}</button>`).join("");
   box.querySelectorAll("[data-th]").forEach(b => b.onclick = () => setTheme(b.dataset.th));
 }
-/* Matrix digital rain: light on the CPU (about 15 frames a second), stops when the tab is hidden or animations are off */
-let _rain = null;
+/* Background effects: Matrix digital rain and Fire embers. Light on the CPU, stop when the tab is hidden or animations are off */
+let _rain = null, _rainMode = "";
 function rain(){
   const cv = $("#rain"); if (!cv) return;
-  const want = themeNow() === "matrix" && animOn();
-  if (!want){ if (_rain){ clearInterval(_rain); _rain = null; } cv.getContext("2d").clearRect(0, 0, cv.width, cv.height); return; }
+  const th = themeNow(), mode = animOn() && ["matrix", "fire", "xmas"].includes(th) ? th : "";
+  if (th === "xmas") xmasLights();
+  if (mode !== _rainMode && _rain){ clearInterval(_rain); _rain = null; }
+  _rainMode = mode;
+  if (!mode){ cv.getContext("2d").clearRect(0, 0, cv.width, cv.height); return; }
   if (_rain) return;
-  const ctx = cv.getContext("2d"), size = 16, chars = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄ0123456789ABCDEF:・=*+-<>";
-  let cols = [];
-  const fit = () => { cv.width = innerWidth; cv.height = innerHeight; cols = Array(Math.ceil(cv.width / size)).fill(0).map(() => Math.random() * -50); };
+  const ctx = cv.getContext("2d");
+  const fit = () => { cv.width = innerWidth; cv.height = innerHeight; };
   fit(); addEventListener("resize", fit);
+  if (mode === "matrix"){
+    const size = 16, chars = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄ0123456789ABCDEF:・=*+-<>";
+    let cols = Array(Math.ceil(cv.width / size)).fill(0).map(() => Math.random() * -50);
+    _rain = setInterval(() => {
+      if (document.hidden) return;
+      if (cols.length < Math.ceil(cv.width / size)) cols = cols.concat(Array(Math.ceil(cv.width / size) - cols.length).fill(0));
+      ctx.fillStyle = "rgba(0,0,0,.08)"; ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.fillStyle = "#00ff41"; ctx.font = size + "px monospace";
+      cols.forEach((y, i) => {
+        if (y > 0) ctx.fillText(chars[(Math.random() * chars.length) | 0], i * size, y * size);
+        cols[i] = y * size > cv.height && Math.random() > .975 ? 0 : y + 1;
+      });
+    }, 66);
+    return;
+  }
+  if (mode === "xmas"){
+    /* Snow: soft flakes of different sizes, the small ones further away and slower */
+    const N = Math.min(140, Math.round(innerWidth / 11));
+    const flake = (top) => ({x:Math.random() * cv.width, y:top ? -10 - Math.random() * 60 : Math.random() * cv.height,
+      r:.8 + Math.random() * 2.6, sway:Math.random() * 6.28, sp:.012 + Math.random() * .02});
+    const flakes = Array.from({length:N}, () => flake(false));
+    _rain = setInterval(() => {
+      if (document.hidden) return;
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      for (let i = 0; i < flakes.length; i++){
+        const f = flakes[i];
+        f.y += .35 + f.r * .32; f.sway += f.sp; f.x += Math.sin(f.sway) * .5 + .12;
+        if (f.y > cv.height + 6 || f.x > cv.width + 6){ flakes[i] = flake(true); continue; }
+        ctx.globalAlpha = .45 + f.r / 6;
+        ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.283); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }, 40);
+    return;
+  }
+  /* Fire: embers that rise, sway and fade out */
+  const N = Math.min(90, Math.round(innerWidth / 18));
+  const ember = (fresh) => ({x:Math.random() * cv.width, y:fresh ? cv.height + Math.random() * 40 : Math.random() * cv.height,
+    r:.8 + Math.random() * 2.2, vy:.5 + Math.random() * 1.4, sway:Math.random() * 6.28, life:0, max:260 + Math.random() * 380,
+    hue:18 + Math.random() * 30});
+  const parts = Array.from({length:N}, () => ember(false));
   _rain = setInterval(() => {
     if (document.hidden) return;
-    ctx.fillStyle = "rgba(0,0,0,.08)"; ctx.fillRect(0, 0, cv.width, cv.height);
-    ctx.fillStyle = "#00ff41"; ctx.font = size + "px monospace";
-    cols.forEach((y, i) => {
-      if (y > 0) ctx.fillText(chars[(Math.random() * chars.length) | 0], i * size, y * size);
-      cols[i] = y * size > cv.height && Math.random() > .975 ? 0 : y + 1;
-    });
-  }, 66);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.globalCompositeOperation = "lighter";
+    for (let i = 0; i < parts.length; i++){
+      const p = parts[i];
+      p.life++; p.y -= p.vy; p.sway += .035; p.x += Math.sin(p.sway) * .45;
+      const fade = Math.max(0, 1 - p.life / p.max) * Math.min(1, p.life / 25), flick = .65 + Math.random() * .35;
+      if (fade <= 0 || p.y < -20){ parts[i] = ember(true); continue; }
+      const a = fade * flick, g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 5);
+      g.addColorStop(0, `hsla(${p.hue + 20},100%,75%,${a})`); g.addColorStop(.35, `hsla(${p.hue},100%,55%,${a * .55})`); g.addColorStop(1, "hsla(10,100%,40%,0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 5, 0, 6.283); ctx.fill();
+    }
+    ctx.globalCompositeOperation = "source-over";
+  }, 40);
 }
+
+/* Christmas: a string of lights along the top, drawn to fit the window */
+function xmasLights(){
+  const box = $("#lights"); if (!box) return;
+  const w = Math.max(320, innerWidth), n = Math.round(w / 58), cols = ["#ff3b3b", "#ffd23f", "#3bd16f", "#3ba7ff", "#ff7ad9"];
+  if (box.dataset.w == w) return; box.dataset.w = w;
+  let wire = `M0 6`, bulbs = "";
+  for (let i = 0; i < n; i++){
+    const x0 = i * w / n, x1 = (i + 1) * w / n, mx = (x0 + x1) / 2;
+    wire += ` Q${mx} 30 ${x1} 6`;
+    const c = cols[i % cols.length], d = (i * 0.37 % 2.4).toFixed(2);
+    bulbs += `<g class="bulb" style="animation-delay:-${d}s"><circle cx="${mx}" cy="31" r="13" fill="${c}" opacity=".25"/><rect x="${mx - 3}" y="17" width="6" height="5" rx="1.2" fill="#2b3a30"/><ellipse cx="${mx}" cy="30" rx="5.5" ry="8" fill="${c}"/><ellipse cx="${mx - 1.8}" cy="27" rx="1.4" ry="2.4" fill="#fff" opacity=".55"/></g>`;
+  }
+  box.innerHTML = `<svg viewBox="0 0 ${w} 54" preserveAspectRatio="xMidYMin slice"><path class="wire" d="${wire}"/>${bulbs}</svg>`;
+}
+addEventListener("resize", () => { if (themeNow() === "xmas") xmasLights(); });
 
 /* ---------- animations: on unless switched off on this device (default follows "reduce motion") ---------- */
 function animOn(){
@@ -1449,12 +1627,13 @@ function renderGroups(animate){
         <div class="top">${iconHTML(it.icon, it.name)}
           <div class="meta"><div class="name">${esc(it.name)}</div><div class="desc">${esc(it.desc)}</div><div class="addr">${esc(key || "no status check")}</div></div>
           ${it.url ? SVG_GO : ""}</div>
-        <div class="foot"><span class="dot"></span><span class="state">${key ? "…" : "NOT SET UP"}</span><span class="grow"></span>
+        <div class="foot"><span class="dot"></span><span class="state">${key ? "…" : "NOT SET UP"}</span><button type="button" class="wolbtn hide" data-wol title="Send a Wake-on-LAN signal">${WOL_LABEL}</button><span class="grow"></span>
           <svg class="spark" width="56" height="20" viewBox="0 0 64 20" preserveAspectRatio="none"></svg><span class="ms"></span></div>`;
       glow(el);
       if (S.editing) wireDrag(el, gi, ii);
       el.querySelector("[data-edit]").onclick = e => { e.preventDefault(); openItem(gi, ii); };
       el.querySelector("[data-del]").onclick = e => { e.preventDefault(); delItem(gi, ii); };
+      el.querySelector("[data-wol]").onclick = e => { e.preventDefault(); e.stopPropagation(); wakeUp(it, e.currentTarget); };
       if (S.editing) el.addEventListener("dblclick", () => openItem(gi, ii));
       grid.appendChild(el);
       S.cards.push({el, it, key, sec, text:`${it.name} ${it.desc||""} ${key||""} ${g.name}`.toLowerCase()});
@@ -1629,11 +1808,13 @@ function synCard(it, gi, ii, grid, sec, g){
     <div class="top">${iconHTML(it.icon || "synology", it.name)}
       <div class="meta"><div class="name">${esc(it.name)}</div><div class="desc">${esc(it.desc || "")}</div><div class="addr">SNMP · ${esc(it.host)}</div></div></div>
     <div class="pendrow sy-chips"><span class="ubadge">…</span></div>
-    <div class="sy-vols"></div>`;
+    <div class="sy-vols"></div>
+    <div class="sy-wol"><button type="button" class="wolbtn big hide" data-wol title="Send a Wake-on-LAN signal">${WOL_LABEL}</button></div>`;
   glow(el);
   if (S.editing) wireDrag(el, gi, ii);
   el.querySelector("[data-edit]").onclick = e => { e.preventDefault(); openItem(gi, ii); };
   el.querySelector("[data-del]").onclick = e => { e.preventDefault(); delItem(gi, ii); };
+  el.querySelector("[data-wol]").onclick = e => { e.preventDefault(); e.stopPropagation(); wakeUp(it, e.currentTarget); };
   if (S.editing) el.addEventListener("dblclick", () => openItem(gi, ii));
   grid.appendChild(el);
   S.cards.push({el, it, key:null, syn:upsKey(it), sec, text:`${it.name} ${it.desc || ""} ${it.host} synology nas ${g.name}`.toLowerCase()});
@@ -1652,6 +1833,7 @@ function applySyn(record){
   S.cards.filter(c => c.syn).forEach(c => {
     const r = (S.ups || {})[c.syn], el = c.el, q = s2 => el.querySelector(s2), badge = q(".ubadge");
     el.classList.remove("onbat", "crit"); el.classList.toggle("down", !!r && !r.ok);
+    wolButton(c, !!r && !r.ok);
     if (!r){ badge.className = "ubadge"; badge.textContent = "…"; return; }
     if (!r.ok){
       badge.className = "ubadge bad"; badge.textContent = "NO ANSWER";
@@ -1728,6 +1910,7 @@ function applyStatus(results, record){
     if (r.up){ up++; sum += r.ms; n++; }
     f.className = "foot st-" + st;
     c.el.classList.toggle("down", st === "down");
+    wolButton(c, st === "down");
     f.querySelector(".state").textContent = st === "down" ? "DOWN" : st === "slow" ? "SLOW" : "OK";
     f.querySelector(".ms").textContent = r.up ? `${Math.round(r.ms)} ms` : "—";
     spark(f.querySelector(".spark"), h, st);
@@ -2371,19 +2554,21 @@ function openItem(gi, ii){
     F("fComm").value = it.community || ""; F("fSnmp").value = it.snmpVer === "1" ? "1" : "2c";
     F("fComm").placeholder = ii != null && ["ups", "synology"].includes(it.type) && !it.community ? "unchanged" : "public";
     $("#upsTestRes").textContent = ""; $("#upsTestRes").className = "utest";
+    S.wolItem = it; F("fMac").value = it.mac || ""; $("#macHint").textContent = ""; S.wolTouched = false;
     F("fName").value = it.name; F("fDesc").value = it.desc || ""; F("fUrl").value = it.url || "";
     F("fHost").value = it.host || ""; F("fPort").value = it.host ? (it.port || "") : ""; F("fIcon").value = it.icon || "";
     touched.host = !!it.host; touched.port = !!it.host;
     F("fGroup").innerHTML = S.cfg.groups.map((g, i) => `<option value="${i}" ${i === gi ? "selected" : ""}>${esc(g.name)}</option>`).join("");
     $("#itemDel").style.display = ii == null ? "none" : "";
     $("#itemErr").classList.remove("show");
-    setItemType(); iconPreview(); $("#dlgItem").showModal(); F("fName").focus();
+    setItemType(); iconPreview(); F("fWol").checked = wolOn({...it, type:F("fType").value === "svc" ? it.type : F("fType").value}); wolSection(true);
+    $("#dlgItem").showModal(); F("fName").focus();
   });
 }
 function setItemType(){
   const t = F("fType").value, ups = t === "ups", syn = t === "synology", snmp = ups || syn;
   $("#upsFields").classList.toggle("hide", !snmp);
-  piSection();
+  piSection(); if (typeof wolSection === "function") wolSection(false);
   F("fUrl").placeholder = "https://192.168.1.10:8443";
   $("#itemLead").textContent = ups
     ? "The dashboard reads the UPS network card over SNMP every 10 seconds. It only reads, it never shuts anything down."
@@ -2462,6 +2647,7 @@ function validItem(it){
   if (it.url && !/^https?:\/\/\S+$/.test(it.url)) return "The address must start with http:// or https://";
   if (it.host && !/^[A-Za-z0-9.\-]{1,253}$/.test(it.host)) return "IP / hostname may only contain letters, digits, dots and hyphens";
   if (it.host && !(it.port >= 1 && it.port <= 65535)) return "The port must be a number between 1 and 65535";
+  if (it.mac && !/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(it.mac)) return "The MAC address must look like 00:11:32:AB:CD:EF";
   if (!it.host && F("fPort").value.trim()) return "Also fill in IP / hostname, otherwise the port cannot be checked";
   if (it.icon && !/^([a-z0-9][a-z0-9\-]*|https:\/\/\S+)$/.test(it.icon)) return "The icon name may only contain lowercase letters, digits and hyphens";
   return null;
@@ -2474,6 +2660,10 @@ $("#itemForm").onsubmit = async e => {
   if (["ups", "synology"].includes(F("fType").value)){
     Object.assign(it, {type:F("fType").value, port:it.port || 161, community:F("fComm").value.trim(), snmpVer:F("fSnmp").value});
     if (it.type === "synology" && !F("fIcon").value.trim()) it.icon = "synology";
+  }
+  if (!$("#wolFields").classList.contains("hide") && it.host){
+    if (F("fWol").checked){ it.wol = true; const m = F("fMac").value.trim(); if (m) it.mac = m; }
+    else if (wolOn({...it, wol:undefined})) it.wol = false;     /* a NAS has it by itself: remember it was switched off */
   }
   if (F("fType").value === "svc"){
     delete it.pihole; delete it.appPw;
