@@ -781,7 +781,7 @@
 <dialog id="dlgItem"><form class="dlg" id="itemForm" novalidate>
   <h3 id="itemTitle">New service</h3>
   <p class="lead" id="itemLead">Fill in the address first and the IP and port are filled in for you.</p>
-  <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option><option value="synology">Synology NAS (SNMP)</option><option value="pihole">Pi-hole (shown at the top)</option></select></div>
+  <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option><option value="synology">Synology NAS (SNMP)</option></select></div>
   <div class="field"><label for="fName">Name *</label><input id="fName" maxlength="60" placeholder="e.g. Nextcloud"></div>
   <div class="field"><label for="fDesc">Description</label><input id="fDesc" maxlength="120" placeholder="e.g. CT 120 · file sync"></div>
   <div class="field"><label for="fUrl" id="fUrlLbl">Address (opened on click)</label><input id="fUrl" placeholder="https://192.168.1.10:8443"><div class="hint">Leave empty if the card should not be clickable.</div></div>
@@ -799,11 +799,15 @@
     <div class="utest" id="upsTestRes" style="margin-bottom:14px"></div>
   </div>
   <div id="piFields" class="hide">
-    <div class="field"><label for="fAppPw">Pi-hole app password</label>
-      <input id="fAppPw" type="password" maxlength="200" autocomplete="new-password" spellcheck="false" placeholder="paste the app password">
-      <div class="hint">In Pi-hole: <b>Settings → Web interface / API</b> → switch <b>Basic</b> to <b>Expert</b> → <b>Configure app password</b>. It is shown only once. The dashboard keeps it on the server and never shows it again; an app password cannot change Pi-hole's settings. Pi-hole v6 or newer.</div></div>
-    <button type="button" class="btn sm" id="piTest">Test connection</button>
-    <div class="utest" id="piTestRes" style="margin-bottom:14px"></div>
+    <div class="field"><label class="switch"><input type="checkbox" id="fPiOn"> Show Pi-hole's numbers at the top of the page</label>
+      <div class="hint">This card stays as it is (up/down). Ticking this adds a panel with today's queries, blocked queries and clients next to the UPS. Pi-hole v6.</div></div>
+    <div id="piPw" class="hide">
+      <div class="field"><label for="fAppPw">Pi-hole app password</label>
+        <input id="fAppPw" type="password" maxlength="200" autocomplete="new-password" spellcheck="false" placeholder="paste the app password">
+        <div class="hint">Make it in Pi-hole: <b>Settings → Web interface / API</b> → switch <b>Basic</b> to <b>Expert</b> → <b>Configure app password</b> → copy it → <b>Enable new app password</b>. The dashboard keeps it on the server and never shows it again. It can only read; it cannot change Pi-hole's settings.</div></div>
+      <button type="button" class="btn sm" id="piTest">Test connection</button>
+      <div class="utest" id="piTestRes" style="margin-bottom:14px"></div>
+    </div>
   </div>
   <div class="field"><label for="fIcon">Icon</label>
     <div class="iconrow"><div class="ico" id="fIconPrev"></div><input id="fIcon" placeholder="e.g. plex, synology, proxmox"></div>
@@ -1235,7 +1239,7 @@ function renderGroups(animate){
 /* ---------- UPS ---------- */
 // UPS cards live in the header (between the title and the clock). In Edit mode a small card in the group lets you edit them.
 const upsKey = it => `${it.host}:${it.port || (it.type === "pihole" ? 80 : 161)}`;
-const piItems = () => S.cfg.groups.flatMap(g => g.items.filter(it => it.type === "pihole"));
+const piItems = () => S.cfg.groups.flatMap(g => g.items.filter(it => it.type === "pihole" || it.pihole === true));
 const upsItems = () => S.cfg.groups.flatMap(g => g.items.filter(it => it.type === "ups"));
 function upsEditCard(it, gi, ii, grid, sec, g){
   const el = document.createElement("div");
@@ -2107,7 +2111,8 @@ function openItem(gi, ii){
     editing = {gi, ii}; touched = {};
     const it = ii == null ? {name:"", desc:"", url:"", host:"", port:"", icon:""} : S.cfg.groups[gi].items[ii];
     $("#itemTitle").textContent = ii == null ? "New card" : `Edit ${it.name}`;
-    F("fType").value = ["ups", "synology", "pihole"].includes(it.type) ? it.type : "svc"; F("fType").disabled = ii != null;
+    F("fType").value = ["ups", "synology"].includes(it.type) ? it.type : "svc"; F("fType").disabled = ii != null;
+    F("fPiOn").checked = it.type === "pihole" || it.pihole === true; S.piPwSet = !!it.pwSet;
     F("fAppPw").value = ""; F("fAppPw").placeholder = it.pwSet ? "saved · leave empty to keep it" : "paste the app password";
     $("#piTestRes").textContent = ""; $("#piTestRes").className = "utest";
     F("fComm").value = it.community || ""; F("fSnmp").value = it.snmpVer === "1" ? "1" : "2c";
@@ -2123,15 +2128,9 @@ function openItem(gi, ii){
   });
 }
 function setItemType(){
-  const t = F("fType").value, ups = t === "ups", syn = t === "synology", snmp = ups || syn, pi = t === "pihole";
+  const t = F("fType").value, ups = t === "ups", syn = t === "synology", snmp = ups || syn;
   $("#upsFields").classList.toggle("hide", !snmp);
-  $("#piFields").classList.toggle("hide", !pi);
-  if (pi){
-    $("#itemLead").textContent = "Shows Pi-hole's numbers at the top of the page: queries, blocked and active clients. Read every 30 seconds with an app password; it only reads.";
-    $("#fHostLbl").textContent = "IP of the Pi-hole *"; $("#fUrlLbl").textContent = "Pi-hole web page (opened on click)";
-    F("fPort").placeholder = "80"; F("fName").placeholder = "e.g. Pi-hole"; F("fUrl").placeholder = "http://192.168.1.4/admin";
-    return;
-  }
+  piSection();
   F("fUrl").placeholder = "https://192.168.1.10:8443";
   $("#itemLead").textContent = ups
     ? "The dashboard reads the UPS network card over SNMP every 10 seconds. It only reads, it never shuts anything down."
@@ -2161,16 +2160,24 @@ $("#upsTest").onclick = async () => {
     if (!F("fName").value && u.model){ F("fName").value = u.model; iconPreview(); }
   } catch (err){ res.className = "utest bad"; res.textContent = err.message; }
 };
+/* Pi-hole numbers: offered on an ordinary service card that is a Pi-hole (icon or name says so, or already on) */
+function looksPihole(){ return /pi-?hole/i.test(`${F("fIcon").value} ${F("fName").value} ${F("fUrl").value}`); }
+function piSection(){
+  const svc = F("fType").value === "svc", show = svc && (looksPihole() || F("fPiOn").checked);
+  $("#piFields").classList.toggle("hide", !show);
+  $("#piPw").classList.toggle("hide", !(show && F("fPiOn").checked));
+}
+["fIcon", "fName", "fUrl"].forEach(id => F(id).addEventListener("input", piSection));
+F("fPiOn").addEventListener("change", () => { piSection(); if (F("fPiOn").checked && !S.piPwSet) F("fAppPw").focus(); });
 $("#piTest").onclick = async () => {
   const res = $("#piTestRes");
   res.className = "utest"; res.textContent = "Asking the Pi-hole…";
   try {
     const d = await api("api/ups/test", {method:"POST", body:{type:"pihole", host:F("fHost").value.trim(),
-                                         port:parseInt(F("fPort").value, 10) || 80, appPw:F("fAppPw").value}});
+                                         port:parseInt(F("fPort").value, 10) || 80, appPw:F("fAppPw").value.trim()}});
     const u = d.ups, n = v => v == null ? "?" : Number(v).toLocaleString("en-GB");
     res.className = "utest ok";
     res.textContent = `✓ Blocking ${u.blocking} · ${n(u.total)} queries · ${u.percent ?? "?"}% blocked · ${n(u.clients)} clients`;
-    if (!F("fName").value){ F("fName").value = "Pi-hole"; iconPreview(); }
   } catch (err){ res.className = "utest bad"; res.textContent = err.message; }
 };
 F("fUrl").addEventListener("input", () => {
@@ -2179,7 +2186,6 @@ F("fUrl").addEventListener("input", () => {
     if (!/^https?:$/.test(u.protocol)) return;
     if (!touched.host) F("fHost").value = u.hostname;
     if (["ups", "synology"].includes(F("fType").value)) return;
-    if (F("fType").value === "pihole" && !touched.port){ F("fPort").value = u.port || (u.protocol === "https:" ? 443 : 80); return; }
     if (!touched.port) F("fPort").value = u.port || (u.protocol === "https:" ? 443 : 80);
   } catch {}
 });
@@ -2196,8 +2202,9 @@ function validItem(it){
   if (!it.name) return it.type === "ups" ? "Give the UPS a name" : "Give the service a name";
   if (it.type === "ups" && !it.host) return "Enter the IP address of the UPS network card";
   if (it.type === "synology" && !it.host) return "Enter the IP address of the Synology";
-  if (it.type === "pihole" && !it.host) return "Enter the IP address of the Pi-hole";
-  if (it.type === "pihole" && it.appPw && !/^[\x21-\x7e]{1,200}$/.test(it.appPw)) return "The app password looks wrong (no spaces)";
+  if (it.pihole && !it.host) return "Fill in the IP / hostname of the Pi-hole";
+  if (it.pihole && !it.appPw && !S.piPwSet) return "Paste the Pi-hole app password (or untick “Show Pi-hole's numbers”)";
+  if (it.appPw && !/^[\x21-\x7e]{1,200}$/.test(it.appPw)) return "The app password looks wrong (no spaces)";
   if (["ups", "synology"].includes(it.type) && it.community && !/^[\x21-\x7e]{1,64}$/.test(it.community)) return "The community may not contain spaces or special characters";
   if (it.url && !/^https?:\/\/\S+$/.test(it.url)) return "The address must start with http:// or https://";
   if (it.host && !/^[A-Za-z0-9.\-]{1,253}$/.test(it.host)) return "IP / hostname may only contain letters, digits, dots and hyphens";
@@ -2215,10 +2222,13 @@ $("#itemForm").onsubmit = async e => {
     Object.assign(it, {type:F("fType").value, port:it.port || 161, community:F("fComm").value.trim(), snmpVer:F("fSnmp").value});
     if (it.type === "synology" && !F("fIcon").value.trim()) it.icon = "synology";
   }
-  if (F("fType").value === "pihole"){
-    Object.assign(it, {type:"pihole", port:it.port || 80});
-    if (F("fAppPw").value) it.appPw = F("fAppPw").value.trim();
-    if (!F("fIcon").value.trim()) it.icon = "pi-hole";
+  if (F("fType").value === "svc"){
+    delete it.pihole; delete it.appPw;
+    if (F("fPiOn").checked && !$("#piFields").classList.contains("hide")){
+      it.pihole = true;
+      if (it.type === "pihole") delete it.type;
+      if (F("fAppPw").value.trim()) it.appPw = F("fAppPw").value.trim();
+    }
   }
   const bad = validItem(it);
   if (bad){ const el = $("#itemErr"); el.textContent = bad; el.classList.add("show"); return; }

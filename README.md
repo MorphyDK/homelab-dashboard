@@ -82,8 +82,8 @@ The pve card shows how many updates are waiting for the **host itself**, and tel
 ### 🗄 Synology NAS
 A compact card for your Synology over SNMP: health badge, DSM version and *update available*, temperature, one chip for all drives and one for the pools (hover for every disk with its temperature), and each volume with a fill bar. A crashed disk or a degraded pool turns the card red and names the problem.
 
-### 🔋 UPS at the top
-Battery, runtime, load and input voltage straight from your UPS network card (SNMP), in a slim panel next to the clock. During a power cut the battery drains live, a banner appears, and every outage is logged.
+### 🔋 UPS and Pi-hole at the top
+Battery, runtime, load and input voltage straight from your UPS network card (SNMP), in a slim panel next to the clock. During a power cut the battery drains live, a banner appears, and every outage is logged. Next to it, a Pi-hole panel shows today's queries, how many were blocked and the active clients (Pi-hole v6).
 
 ### 📱 An app on your phone
 Add it to your iPhone or Android home screen and it opens full screen with its own icon, like a real app.
@@ -454,6 +454,7 @@ If a guest is on a different VLAN or subnet than the dashboard, your router/fire
 | Dashboard IP | Proxmox host | TCP **8006** | Proxmox API |
 | Dashboard IP | UPS network card | UDP **161** | SNMP, only if you add a UPS card |
 | Dashboard IP | Synology | UDP **161** | SNMP, only if you add a Synology card |
+| Dashboard IP | Pi-hole | TCP **80** (or 443) | Pi-hole API, only if you add a Pi-hole panel |
 
 On UniFi for example: *Settings → Security → Firewall* with two rules between the two zones.
 
@@ -487,6 +488,17 @@ Like the UPS, it only reads. Nothing is installed on the Synology.
 6. Press **Save**. The UPS appears at the top of the page. In Edit mode it also shows as a small card in its group, so you can edit or delete it.
 
 The community is only shown to someone who is logged in. Visitors on your LAN see the UPS status, not the community.
+
+### Step 10 · Add your Pi-hole (optional, Pi-hole v6)
+
+1. In Pi-hole: **Settings → Web interface / API** → switch **Basic** to **Expert** → **Configure app password**. Copy it: it is shown only once.
+2. In the dashboard: **Edit** → the pencil on your **Pi-hole card**. No Pi-hole card yet? Add an ordinary service card with the Pi-hole's address (e.g. `http://192.168.1.4/admin`) and the icon `pi-hole`.
+3. Tick **Show Pi-hole's numbers at the top of the page** and paste the **app password**.
+4. Press **Test connection**. You should see *Blocking enabled* and today's numbers. Then **Save**.
+
+The card itself keeps working as before (up/down). Untick the switch to remove the panel; the app password is deleted too.
+
+The panel shows the share of queries blocked today, the number of queries and blocked queries, active clients and the domains on your block lists. It is read every 30 seconds. The app password stays on the dashboard's server and is never shown again; to change it, paste a new one.
 
 <br>
 
@@ -527,6 +539,7 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 | **Backups** | Read-only: the dashboard reads Proxmox's backup task logs with the same read-only token. It cannot start, change or delete a backup. |
 | **Synology** | SNMP GET/GETNEXT only (reading). The dashboard cannot change anything on the NAS. |
 | **UPS** | SNMP GET only (read-only community). There is no SET in the code, so the dashboard cannot change or switch off the UPS. |
+| **Pi-hole** | Reads the summary with a Pi-hole *app password*. App sessions cannot change Pi-hole's settings, and the dashboard only calls read endpoints. The app password is kept in `config.json` (readable only by the dashboard user), never in `services.json`, and is never sent to the browser. |
 | **The dashboard service** | Runs as its own system user `dashboard` without a login shell. |
 | **Self-update** | Runs as root, so it trusts nothing the web process can write: the GitHub repository comes from a root-owned file (`/etc/homelab-dashboard/update-repo`), code backups live in a root-only folder, and no symlinks are followed. The release tag must match `VERSION`. |
 | **Releases** | Not signed: whoever controls the GitHub account controls what gets installed. Protect it with **two-factor authentication**, or turn off automatic updates and update by hand. |

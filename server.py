@@ -229,7 +229,7 @@ def validate_services(data, old_comm=None):
             host = _text(it.get("host"), f"The host of {where}", 253)
             if host and not HOST_RE.match(host):
                 raise ValueError(f"The host of {where} must be an IP address or a hostname")
-            port = it.get("port") or (161 if it.get("type") in ("ups", "synology") else 0)
+            port = it.get("port") or (161 if it.get("type") in ("ups", "synology") else 80 if it.get("type") == "pihole" else 0)
             try:
                 port = int(port)
             except (TypeError, ValueError):
@@ -252,6 +252,14 @@ def validate_services(data, old_comm=None):
                     raise ValueError(f"The SNMP community of {where} may not contain spaces or special characters")
                 item.update(type=it.get("type"), port=port or 161, community=comm,
                             snmpVer="1" if str(it.get("snmpVer")) == "1" else "2c")
+            elif it.get("type") == "pihole":
+                if not host:
+                    raise ValueError(f"{where} needs the IP address of the Pi-hole")
+                item.update(type="pihole", port=port or 80)   # the app password is kept in config.json, never here
+            elif it.get("pihole") is True:
+                if not host:
+                    raise ValueError(f"{where} needs an IP address to show Pi-hole's numbers")
+                item["pihole"] = True                           # service card that also shows Pi-hole's numbers
             clean.append(item)
         out["groups"].append({"name": gname, "items": clean})
     px = data.get("pxPos")
@@ -572,7 +580,117 @@ def ups_poll_once():
             r["at"] = now
             if r.get("kind") != "synology":
                 _ups_note(key, r, now)
-        _ups["data"] = results
+        _ups["data"] = {**_pih["last"], **results}   # keep the Pi-hole readings (read on their own cadence)
+
+
+# ---------------------------------------------------------------- Pi-hole (v6 API, read-only)
+#
+# The app password lives in config.json ("pihole_pw", key host:port), readable only by the dashboard
+# user, never in services.json and never sent to the browser. Pi-hole app sessions cannot change
+# Pi-hole's settings. The session ID is reused so Pi-hole's session slots are not used up.
+
+PIHOLE_EVERY = 30      # seconds between readings of the same Pi-hole
+_pih = {"sid": {}, "at": {}, "last": {}}
+
+
+def is_pihole(it):
+    """A card that shows Pi-hole's numbers at the top: an ordinary service card with "pihole": true
+    (it keeps its normal up/down check), or the older separate type "pihole"."""
+    return isinstance(it, dict) and (it.get("type") == "pihole" or (it.get("pihole") is True and not it.get("type")))
+
+
+def pihole_key(it):
+    return f'{it.get("host")}:{it.get("port") or 80}'
+
+
+def pihole_pw(key, cfg=None):
+    pws = (cfg if cfg is not None else load_config()).get("pihole_pw") or {}
+    return pws.get(key, "") if isinstance(pws, dict) else ""
+
+
+def _pih_call(base, path, method="GET", body=None, sid=None):
+    req = urllib.request.Request(base + path, method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "Accept": "application/json",
+                                          "User-Agent": "homelab-dashboard", **({"X-FTL-SID": sid} if sid else {})})
+    ctx = ssl._create_unverified_context() if base.startswith("https") else None   # Pi-hole's own certificate is self-signed
+    try:
+        with urllib.request.urlopen(req, timeout=6, context=ctx) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        try:
+            return exc.code, json.loads(exc.read() or b"{}")
+        except ValueError:
+            return exc.code, {}
+
+
+def pihole_read(host, port, pw, key=None):
+    """Pi-hole v6: log in with the app password (reusing the session), then read the summary."""
+    key = key or f"{host}:{port}"
+    base = f"{'https' if int(port) in (443, 8443) else 'http'}://{host}:{port}"
+    def login():
+        code, d = _pih_call(base, "/api/auth", "POST", {"password": pw})
+        ses = d.get("session") or {}
+        if code == 404:
+            raise ValueError("This does not look like Pi-hole v6 (no /api). Pi-hole v5 is not supported")
+        if not ses.get("valid"):
+            raise ValueError("Wrong app password" if pw else "This Pi-hole needs an app password")
+        _pih["sid"][key] = ses.get("sid")
+    if key not in _pih["sid"]:
+        login()
+    code, summ = _pih_call(base, "/api/stats/summary", sid=_pih["sid"].get(key))
+    if code == 401:
+        _pih["sid"].pop(key, None)
+        login()
+        code, summ = _pih_call(base, "/api/stats/summary", sid=_pih["sid"].get(key))
+    if code != 200:
+        raise ValueError(f"Pi-hole answered {code}")
+    _, blk = _pih_call(base, "/api/dns/blocking", sid=_pih["sid"].get(key))
+    q, cl, gr = summ.get("queries") or {}, summ.get("clients") or {}, summ.get("gravity") or {}
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    pct = num(q.get("percent_blocked"))
+    return {"ok": True, "kind": "pihole", "blocking": str(blk.get("blocking") or "unknown"),
+            "timer": num(blk.get("timer")), "total": num(q.get("total")), "blocked": num(q.get("blocked")),
+            "percent": round(pct, 1) if pct is not None else None, "clients": num(cl.get("active")),
+            "domains": num(gr.get("domains_being_blocked"))}
+
+
+def _pihole_flags(data):
+    """For a logged-in user: mark which Pi-hole cards have an app password saved (the password itself never leaves)."""
+    cfg = load_config()
+    for g in data.get("groups", []):
+        for it in g.get("items", []):
+            if is_pihole(it):
+                it["pwSet"] = bool(pihole_pw(pihole_key(it), cfg))
+    return data
+
+
+def _pihole_targets():
+    seen = {}
+    for g in load_services().get("groups", []):
+        for it in g.get("items", []):
+            if is_pihole(it) and it.get("host"):
+                seen[pihole_key(it)] = it
+    return seen
+
+
+def pihole_poll(force=False):
+    """Read every Pi-hole at most every PIHOLE_EVERY seconds; returns {key: reading}."""
+    cfg, now, out = load_config(), time.time(), {}
+    for key, it in _pihole_targets().items():
+        if force or now - _pih["at"].get(key, 0) >= PIHOLE_EVERY or key not in _pih["last"]:
+            host, port = key.rsplit(":", 1)
+            try:
+                r = pihole_read(host, int(port), pihole_pw(key, cfg), key)
+            except (OSError, ValueError) as exc:
+                r = {"ok": False, "kind": "pihole", "error": str(getattr(exc, "reason", "") or exc) or exc.__class__.__name__}
+            r["at"] = int(now)
+            _pih["last"][key], _pih["at"][key] = r, now
+        out[key] = _pih["last"][key]
+    for key in list(_pih["last"]):
+        if key not in out:
+            _pih["last"].pop(key, None); _pih["sid"].pop(key, None)
+    return out
 
 
 def _ups_loop():
@@ -581,6 +699,12 @@ def _ups_loop():
             ups_poll_once()
         except Exception as exc:                            # never let the poller die
             print(f"UPS poll failed: {exc}", file=sys.stderr, flush=True)
+        try:
+            ph = pihole_poll()
+            with _ups_lock:
+                _ups["data"].update(ph)
+        except Exception as exc:                            # noqa: BLE001
+            print(f"Pi-hole poll failed: {exc}", file=sys.stderr, flush=True)
         time.sleep(UPS_POLL)
 
 
@@ -590,7 +714,7 @@ def status():
             return _status_cache["data"]
         targets = sorted({(it["host"], int(it["port"]))
                           for g in load_services().get("groups", []) for it in g.get("items", [])
-                          if it.get("host") and it.get("port") and it.get("type") not in ("ups", "synology")})
+                          if it.get("host") and it.get("port") and it.get("type") not in ("ups", "synology", "pihole")})
         results = {}
         if targets:
             with ThreadPoolExecutor(max_workers=min(32, len(targets))) as pool:
@@ -3110,7 +3234,8 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/status":
                 return self._json(status())
             if path == "/api/services":
-                return self._json(_public_services(load_services(), self._authed()))
+                data = _public_services(load_services(), self._authed())
+                return self._json(_pihole_flags(data) if self._authed() else data)
             if path == "/api/proxmox":
                 px = proxmox()
                 return self._json(px if self._authed() else hide_viewers(px))
@@ -3167,12 +3292,39 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             old = {f'{it.get("host")}:{it.get("port") or 161}': it.get("community")
                    for g in load_services().get("groups", []) for it in g.get("items", []) if it.get("type") in ("ups", "synology")}
-            data = validate_services(self._body(), old)
+            body = self._body()
+            new_pw = {}
+            for g in (body.get("groups") or []) if isinstance(body, dict) else []:
+                for it in (g.get("items") or []) if isinstance(g, dict) else []:
+                    if isinstance(it, dict) and (is_pihole(it) or "appPw" in it):
+                        pw = it.pop("appPw", None)
+                        if isinstance(pw, str) and pw:
+                            if len(pw) > 200 or not re.fullmatch(r"[\x21-\x7e]+", pw):
+                                raise ValueError("The Pi-hole app password looks wrong (no spaces, max 200 characters)")
+                            new_pw[f'{it.get("host")}:{it.get("port") or 80}'] = pw
+            data = validate_services(body, old)
             save_services(data)
+            keep = {pihole_key(it) for g in data["groups"] for it in g["items"] if is_pihole(it)}
+            with _file_lock:
+                cfg = load_config()
+                pws = {k: v for k, v in (cfg.get("pihole_pw") or {}).items() if k in keep}
+                pws.update({k: v for k, v in new_pw.items() if k in keep})
+                if pws != (cfg.get("pihole_pw") or {}):
+                    cfg["pihole_pw"] = pws
+                    write_json(CONFIG, cfg, 0o600)
+            for k in new_pw:
+                _pih["sid"].pop(k, None); _pih["at"].pop(k, None)
+            def _refresh():
+                ph = pihole_poll(force=True)
+                with _ups_lock:
+                    _ups["data"].update(ph)
+                with _status_lock:
+                    _status_cache["data"] = None
+            threading.Thread(target=_refresh, daemon=True).start()
             threading.Thread(target=ups_poll_once, daemon=True).start()
             with _status_lock:
                 _status_cache["data"] = None
-            return self._json({"ok": True, "services": _public_services(data, True)})
+            return self._json({"ok": True, "services": _pihole_flags(_public_services(data, True))})
         except ValueError as exc:
             return self._json({"error": str(exc)}, 400)
 
@@ -3277,6 +3429,16 @@ class Handler(SimpleHTTPRequestHandler):
                     port = 0
                 if not 1 <= port <= 65535:
                     return self._json({"error": "The port must be between 1 and 65535"}, 400)
+                if body.get("type") == "pihole":
+                    key = f"{host}:{port}"
+                    pw = str(body.get("appPw") or "") or pihole_pw(key)
+                    try:
+                        _pih["sid"].pop(key + "#test", None)
+                        return self._json({"ok": True, "ups": pihole_read(host, port, pw, key + "#test")})
+                    except (OSError, ValueError) as exc:
+                        return self._json({"error": f"{host}: {getattr(exc, 'reason', '') or exc}"}, 502)
+                    finally:
+                        _pih["sid"].pop(key + "#test", None)
                 comm = str(body.get("community") or "")
                 if not comm:
                     comm = next((it.get("community") for g in load_services().get("groups", []) for it in g.get("items", [])
