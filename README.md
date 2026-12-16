@@ -86,7 +86,7 @@ A compact card for your Synology over SNMP: health badge, DSM version and *updat
 Battery, runtime, load and input voltage straight from your UPS network card (SNMP), in a slim panel next to the clock. During a power cut the battery drains live, a banner appears, and every outage is logged. Next to it, a Pi-hole panel shows today's queries, how many were blocked and the active clients (Pi-hole v6).
 
 ### 🔔 Notifications on your phone
-Get a message through the free [ntfy](https://ntfy.sh) app when a service has been down for 2 minutes (and when it is back), when the power goes and the UPS takes over, when the Proxmox host stops answering or a machine that starts at boot has stopped, and once a day when updates are waiting. Quiet hours make them silent at night, except a power cut. If the internet is down (a power cut often takes the router with it), messages wait and go out as soon as it is back.
+Get a message through the free [ntfy](https://ntfy.sh) app when a service has been down for 2 minutes (and when it is back), when the power goes and the UPS takes over, when the Proxmox host stops answering or a machine that starts at boot has stopped, and once a day when updates are waiting. Quiet hours make them silent at night, except a power cut. A **🔔 Notifications** button at the top lets you tick exactly which cards and machines may send messages: a ✓ sends, a ✕ stays quiet (handy for a NAS that is often switched off). Something that is down is only reported once, also after the dashboard restarts. If the internet is down (a power cut often takes the router with it), messages wait and go out as soon as it is back.
 
 ### 📱 An app on your phone
 Add it to your iPhone or Android home screen and it opens full screen with its own icon, like a real app.
@@ -514,6 +514,7 @@ The panel shows the share of queries blocked today, the number of queries and bl
 3. In the app, tap **+** and paste the topic the dashboard shows (press **Copy**). Keep the server as `ntfy.sh`.
 4. Press **Send test message**. Your phone should say *Hello from your homelab*.
 5. Choose what you want to hear about and, if you like, quiet hours. **Save**.
+6. A **🔔 Notifications** button now sits at the top of the page. Tap it and give each card and machine a green ✓ (sends) or a red ✕ (quiet). Only machines that start at boot are watched.
 
 The topic is a long random name and works like a password: anyone who knows it can read your messages, so keep it to yourself. If you think someone knows it, use **Advanced → Make a new topic**. Running your own ntfy server? Enter its address under **Advanced**. Tapping a message opens the dashboard.
 

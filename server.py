@@ -1946,6 +1946,7 @@ TOPIC_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 HM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 TZ_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+\-/]{0,60}$")
 ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]{1,260}$")
+MUTE_SVC_RE = re.compile(r"[A-Za-z0-9.\-]{1,253}:\d{1,5}")
 _nt = {"queue": [], "svc": {}, "ups": {}, "guests": {}, "host": {},
        "error": None, "sentAt": 0, "lastTitle": ""}
 _nt_lock = threading.Lock()
@@ -1958,7 +1959,15 @@ def ntfy_cfg(cfg=None):
     return {"on": bool(n.get("on")), "server": n.get("server") or NTFY_DEFAULT, "topic": n.get("topic") or "",
             "events": {k: bool(ev.get(k, True)) for k in NOTIFY_EVENTS},
             "quiet": bool(n.get("quiet")), "qFrom": n.get("qFrom") or "22:00", "qTo": n.get("qTo") or "07:00",
-            "tz": n.get("tz") or "", "click": n.get("click") or ""}
+            "tz": n.get("tz") or "", "click": n.get("click") or "", "mute": _mute_clean(n.get("mute"))}
+
+
+def _mute_clean(m):
+    """Cards and machines the owner does not want messages about."""
+    m = m if isinstance(m, dict) else {}
+    lst = lambda k, rx: sorted({str(x) for x in (m.get(k) or []) if isinstance(x, (str, int)) and rx.fullmatch(str(x))})[:500]
+    return {"svc": lst("svc", MUTE_SVC_RE), "guests": lst("guests", re.compile(r"\d{1,9}")),
+            "ups": lst("ups", MUTE_SVC_RE), "host": bool(m.get("host"))}
 
 
 def new_topic():
@@ -2081,10 +2090,14 @@ def _check_services(now):
             if it.get("host") and it.get("port") and it.get("type") not in ("ups", "synology", "pihole"):
                 names.setdefault(f'{it["host"]}:{int(it["port"])}', []).append(it.get("name") or it["host"])
     res = status().get("results", {})
+    muted = set(ntfy_cfg()["mute"]["svc"])
     down, up = [], []
     for key, who in names.items():
         r = res.get(key)
         if r is None:
+            continue
+        if key in muted:
+            _nt["svc"].pop(key, None)                # muted: forget it, so turning it on again starts fresh
             continue
         what = _watch(_nt["svc"], key, not r.get("up"), now, " / ".join(who))
         if what == "down":
@@ -2092,7 +2105,7 @@ def _check_services(now):
         elif what == "up":
             up.append((_nt["svc"][key]["label"], _nt["svc"][key].get("back_after", 0)))
     for key in list(_nt["svc"]):
-        if key not in names:
+        if key not in names or key in muted:
             del _nt["svc"][key]                      # card removed: forget it
     if len(down) == 1:
         notify("services", f"🔴 {down[0]} is down", f"Not answering for {_mins(DOWN_AFTER)}.", 4, ["red_circle"])
@@ -2108,8 +2121,12 @@ def _check_ups(now):
     targets = _ups_targets()
     with _ups_lock:
         data = {k: dict(v) for k, v in _ups["data"].items()}
+    muted = set(ntfy_cfg()["mute"]["ups"])
     for key, it in targets.items():
         if it.get("type") != "ups":
+            continue
+        if key in muted:
+            _nt["ups"].pop(key, None)
             continue
         r = data.get(key)
         if not r or not r.get("ok"):
@@ -2151,7 +2168,12 @@ def _check_proxmox(now):
                 _px.update(at=time.time(), data=data, error=None)
         except PveError as exc:
             err = str(exc)
-    what = _watch(_nt["host"], "host", err is not None, now, "Proxmox host")
+    mute = ntfy_cfg(cfg)["mute"]
+    if mute["host"]:
+        _nt["host"].clear()
+        what = None
+    else:
+        what = _watch(_nt["host"], "host", err is not None, now, "Proxmox host")
     if what == "down":
         notify("proxmox", "🔴 The Proxmox host is not answering", f"No answer for {_mins(DOWN_AFTER)}.", 5, ["red_circle"], urgent=True)
     elif what == "up":
@@ -2163,7 +2185,10 @@ def _check_proxmox(now):
     for g in data.get("guests", []):
         if not g.get("onboot"):
             continue                                 # only machines that are meant to run
-        gid = str(g["id"]); seen.add(gid)
+        gid = str(g["id"])
+        if gid in mute["guests"]:
+            continue
+        seen.add(gid)
         label = f'{"CT" if g["type"] == "lxc" else "VM"} {g["id"]} {g["name"]}'
         bad = g.get("status") != "running" and not g.get("lock")
         what = _watch(_nt["guests"], gid, bad, now, label)
@@ -2230,11 +2255,45 @@ def _check_updates(n, now):
             st.pop("sig", None)
     if changed:
         with _file_lock:
+            cur_st = read_json(NOTIFY_STATE, {})
+            if isinstance(cur_st, dict) and "down" in cur_st:
+                st["down"] = cur_st["down"]
             write_json(NOTIFY_STATE, st, 0o600)
+
+
+def _nt_snapshot():
+    """What has been reported as down, so a restart of the dashboard doesn't report it again."""
+    return {"svc": sorted(k for k, v in _nt["svc"].items() if v.get("sent")),
+            "guests": sorted(k for k, v in _nt["guests"].items() if v.get("sent")),
+            "host": bool(_nt["host"].get("host", {}).get("sent")),
+            "ups": {k: v["start"] for k, v in _nt["ups"].items() if v.get("bat")}}
+
+
+def _nt_restore():
+    st = read_json(NOTIFY_STATE, {})
+    d = st.get("down") if isinstance(st, dict) and isinstance(st.get("down"), dict) else {}
+    now = time.time()
+    for store, keys in (("svc", d.get("svc")), ("guests", d.get("guests"))):
+        for k in keys if isinstance(keys, list) else []:
+            _nt[store][str(k)] = {"since": now - DOWN_AFTER, "sent": True, "label": str(k)}
+    if d.get("host"):
+        _nt["host"]["host"] = {"since": now - DOWN_AFTER, "sent": True, "label": "Proxmox host"}
+    for k, start in (d.get("ups") or {}).items() if isinstance(d.get("ups"), dict) else []:
+        _nt["ups"][str(k)] = {"bat": True, "low": False, "start": start, "lowest": None}
+    return _nt_snapshot()
+
+
+def _nt_persist(snap):
+    with _file_lock:
+        st = read_json(NOTIFY_STATE, {})
+        st = st if isinstance(st, dict) else {}
+        st["down"] = snap
+        write_json(NOTIFY_STATE, st, 0o600)
 
 
 def _notify_loop():
     time.sleep(45)                                   # let the first status and UPS readings come in
+    saved = _nt_restore()
     while True:
         try:
             n = ntfy_cfg()
@@ -2250,6 +2309,10 @@ def _notify_loop():
                 except Exception as exc:             # noqa: BLE001
                     print(f"notify updates: {exc}", file=sys.stderr, flush=True)
                 _flush(n)
+                snap = _nt_snapshot()
+                if snap != saved:
+                    _nt_persist(snap)
+                    saved = snap
             else:
                 with _nt_lock:
                     _nt["queue"].clear()
@@ -2297,6 +2360,8 @@ def notify_save(body):
                 if not HM_RE.match(str(body[k])):
                     raise ValueError("Quiet hours must be times like 22:00")
                 n[k] = str(body[k])
+        if isinstance(body.get("mute"), dict):
+            n["mute"] = _mute_clean(body["mute"])
         if "tz" in body and TZ_RE.match(str(body["tz"] or "")):
             n["tz"] = str(body["tz"])
         if "click" in body and ORIGIN_RE.match(str(body["click"] or "")):

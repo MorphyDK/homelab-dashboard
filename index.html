@@ -643,6 +643,22 @@
   #newsPill b{font-weight:600} #newsPill .x{border:0;background:none;color:var(--muted);font-size:18px;cursor:pointer;padding:0 4px;line-height:1}
   @keyframes npill{0%,100%{box-shadow:0 12px 36px rgba(0,0,0,.35),0 0 0 0 rgba(124,156,255,.45)}60%{box-shadow:0 12px 36px rgba(0,0,0,.35),0 0 0 10px rgba(124,156,255,0)}}
   @media (max-width:640px){#newsPill{left:12px;right:12px;bottom:12px;justify-content:space-between}}
+  /* notifications: which cards */
+  #btnNotify.pulse{animation:npill 1.6s ease-in-out 5}
+  .wok{color:var(--up);font-weight:700} .wno{color:var(--down);font-weight:700}
+  .whotools{display:flex;gap:8px;align-items:center;margin-bottom:10px} .whocount{margin-left:auto;font-size:13px;color:var(--muted)}
+  .wholist{max-height:min(58vh,560px);overflow:auto;margin:0 -6px;padding:0 6px}
+  .whog{font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin:14px 0 8px}
+  .whog:first-child{margin-top:2px}
+  .whogrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px}
+  .who{display:flex;align-items:center;gap:10px;text-align:left;padding:9px 11px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--text);cursor:pointer;font:inherit;min-width:0}
+  .who:hover{border-color:var(--line-2)}
+  .who .wm{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:800;color:#fff}
+  .who.on .wm{background:#23874f} .who.off .wm{background:#b4392b}
+  .who.off{opacity:.72} .who.off .wn{text-decoration:line-through;text-decoration-color:rgba(248,113,113,.6)}
+  .who .wt{min-width:0;flex:1} .who .wn{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .who .ws{display:block;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .who.na{cursor:default;opacity:.5} .who.na .wm{background:rgba(var(--ink),.15)}
   html.noanim *,html.noanim *::before,html.noanim *::after{animation:none!important;transition:none!important}
   html.noanim .card.anim{opacity:1}
   html.noanim .spin{animation:sp .8s linear infinite!important}
@@ -763,6 +779,8 @@
       <div><div class="k">Checked</div><div class="v" id="last" style="font-size:14px">–</div></div>
     </div>
     <div class="actions-top">
+      <button class="btn hide" id="btnNotify" title="Choose which cards send notifications to your phone">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="lbl">Notifications</span></button>
       <button class="btn" id="btnUpdate" title="Update the Linux machines on Proxmox">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span class="lbl">Update</span><span class="ucount" id="updCount"></span></button>
       <button class="btn" id="btnEdit" title="Edit services (E)">
@@ -922,6 +940,16 @@
 </div></dialog>
 <div id="newsPill" class="hide" role="button" tabindex="0"><span>✨ <b id="npTxt"></b> · See what's new</span><button class="x" id="npX" title="Hide until the next version" aria-label="Hide">×</button></div>
 
+<!-- which cards send notifications -->
+<dialog id="dlgWho" style="width:min(760px,calc(100vw - 32px))"><div class="dlg">
+  <h3>🔔 Notifications</h3>
+  <p class="lead">Tap a card to choose if it may send messages to your phone. <span class="wok">✓</span> sends, <span class="wno">✕</span> stays quiet.</p>
+  <div class="whotools"><button type="button" class="btn sm" id="whoAll">All on</button><button type="button" class="btn sm" id="whoNone">All off</button><span class="whocount" id="whoCount"></span></div>
+  <div class="wholist" id="whoList"></div>
+  <div class="formerr" id="whoErr"></div>
+  <div class="btns"><button type="button" class="btn sm left" id="whoSettings">Settings…</button><button type="button" class="btn sm" data-close>Cancel</button><button type="button" class="btn sm primary" id="whoSave">Save</button></div>
+</div></dialog>
+
 <!-- console hint -->
 <dialog id="dlgConsole"><form class="dlg" method="dialog">
   <h3>Before the console works</h3>
@@ -1067,7 +1095,14 @@ function ntBody(){
 }
 async function ntSave(extra = {}){
   ntErr("");
-  try { const d = await api("api/notify", {method:"POST", body:{...ntBody(), ...extra}}); ntShow(d.notify); return true; }
+  try {
+    const d = await api("api/notify", {method:"POST", body:{...ntBody(), ...extra}}); ntShow(d.notify);
+    if (ntButton(d.notify.on)){
+      $("#btnNotify").classList.add("pulse");
+      toast("🔔 New button at the top: Notifications. Choose there which cards may send messages.", {ms:9000});
+    }
+    return true;
+  }
   catch (err){ ntErr(err.message); return false; }
 }
 async function openNotify(){
@@ -1101,6 +1136,76 @@ $("#ntNewTopic").onclick = async () => {
 $("#ntForm").onsubmit = async e => {
   e.preventDefault();
   if (await ntSave()){ $("#dlgNotify").close(); ntStateLine(); toast("Notifications saved"); }
+};
+
+/* ================================================================ which cards send notifications */
+function ntButton(on){
+  const b = $("#btnNotify"), was = !b.classList.contains("hide");
+  b.classList.toggle("hide", !(S.me.auth && on));
+  return !was && S.me.auth && on;
+}
+async function ntRefresh(){
+  if (!S.me.auth || IS_FILE){ ntButton(false); return; }
+  try { const n = await api("api/notify"); S.nt = n; ntButton(n.on); } catch {}
+}
+function whoItems(){
+  const out = [], seen = new Set();
+  for (const g of S.cfg?.groups || []){
+    const rows = [];
+    for (const it of g.items){
+      if (it.type === "ups"){ const k = `${it.host}:${it.port || 161}`; rows.push({kind:"ups", key:k, name:it.name || "UPS", sub:"Power cut, battery low, power back"}); continue; }
+      if (!it.host || !it.port || ["synology", "pihole"].includes(it.type)) continue;
+      const k = `${it.host}:${it.port}`; if (seen.has(k)) continue; seen.add(k);
+      rows.push({kind:"svc", key:k, name:it.name || it.host, sub:`${it.host}:${it.port}`});
+    }
+    if (rows.length) out.push({title:g.name, rows});
+  }
+  const px = S.px;
+  if (px?.configured && px.guests){
+    const rows = [{kind:"host", key:"host", name:px.node?.name || "Proxmox host", sub:"Stops answering"}];
+    for (const g of px.guests) rows.push({kind:"guests", key:String(g.id), name:g.name, sub:`${g.type === "lxc" ? "CT" : "VM"} ${g.id}${g.onboot ? "" : " · doesn't start at boot"}`, na:!g.onboot});
+    out.push({title:"Proxmox", rows});
+  }
+  return out;
+}
+let WHO = null;
+function whoRender(){
+  const groups = whoItems(); let on = 0, all = 0;
+  $("#whoList").innerHTML = groups.length ? groups.map(g => `<div class="whog">${esc(g.title)}</div><div class="whogrid">${g.rows.map(r => {
+      if (r.na) return `<div class="who na" title="Only machines that start at boot are watched"><span class="wm">–</span><span class="wt"><span class="wn">${esc(r.name)}</span><span class="ws">${esc(r.sub)}</span></span></div>`;
+      const off = r.kind === "host" ? WHO.host : WHO[r.kind].has(r.key); all++; if (!off) on++;
+      return `<button type="button" class="who ${off ? "off" : "on"}" data-k="${esc(r.kind)}" data-v="${esc(r.key)}" title="${off ? "Quiet: tap to send messages" : "Sends messages: tap to keep it quiet"}">
+        <span class="wm">${off ? "✕" : "✓"}</span><span class="wt"><span class="wn">${esc(r.name)}</span><span class="ws">${esc(r.sub)}</span></span></button>`;
+    }).join("")}</div>`).join("") : `<div class="note">No cards with an address to watch yet.</div>`;
+  $("#whoCount").textContent = all ? `${on} of ${all} send messages` : "";
+  $("#whoList").querySelectorAll(".who[data-k]").forEach(b => b.onclick = () => {
+    const k = b.dataset.k, v = b.dataset.v;
+    if (k === "host") WHO.host = !WHO.host; else WHO[k].has(v) ? WHO[k].delete(v) : WHO[k].add(v);
+    whoRender();
+  });
+}
+function whoSetAll(off){
+  for (const g of whoItems()) for (const r of g.rows){
+    if (r.na) continue;
+    if (r.kind === "host") WHO.host = off; else off ? WHO[r.kind].add(r.key) : WHO[r.kind].delete(r.key);
+  }
+  whoRender();
+}
+async function openWho(){
+  $("#whoErr").classList.remove("show");
+  try { S.nt = await api("api/notify"); } catch (err){ toast(err.message, {bad:true}); return; }
+  const m = S.nt.mute || {};
+  WHO = {svc:new Set(m.svc || []), guests:new Set(m.guests || []), ups:new Set(m.ups || []), host:!!m.host};
+  whoRender(); $("#dlgWho").showModal();
+}
+$("#btnNotify").onclick = () => { $("#btnNotify").classList.remove("pulse"); openWho(); };
+$("#whoAll").onclick = () => whoSetAll(false);
+$("#whoNone").onclick = () => whoSetAll(true);
+$("#whoSettings").onclick = () => { $("#dlgWho").close(); openNotify(); };
+$("#whoSave").onclick = async () => {
+  const mute = {svc:[...WHO.svc], guests:[...WHO.guests], ups:[...WHO.ups], host:WHO.host};
+  try { const d = await api("api/notify", {method:"POST", body:{mute}}); S.nt = d.notify; $("#dlgWho").close(); toast("Saved: only the ✓ cards send messages"); }
+  catch (err){ const e = $("#whoErr"); e.textContent = err.message; e.classList.add("show"); }
 };
 
 async function openTls(){
@@ -2170,6 +2275,7 @@ async function loadMe(){
   $("#btnAuth").classList.toggle("on", S.me.auth);
   renderPx(); footer();
   if (S.me.auth) checkJob(true);
+  ntRefresh();
 }
 
 /* ================================================================ editing */
