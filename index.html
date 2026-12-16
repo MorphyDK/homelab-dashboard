@@ -571,7 +571,22 @@
   .urows b{font-family:var(--mono);font-weight:500;text-align:right}
   .card.ups.onbat{border-color:rgba(251,191,36,.55);box-shadow:0 0 0 1px rgba(251,191,36,.2),0 0 46px -12px rgba(251,191,36,.45)}
   .card.ups.crit{border-color:rgba(248,113,113,.6);box-shadow:0 0 0 1px rgba(248,113,113,.25),0 0 46px -12px rgba(248,113,113,.5)}
-  .upsbox{display:flex;flex-direction:column;gap:10px;width:340px;align-self:end}
+  .upsbox{display:flex;flex-direction:row;flex-wrap:wrap;justify-content:flex-end;gap:12px;align-self:end}
+  .upsbox .uw{width:340px}
+  /* Pi-hole panel: logo + the four tiles in Pi-hole's own colours */
+  .uw .pico .ico{width:22px;height:22px;border-radius:6px;flex:0 0 auto}
+  .uw .pico .ico img{width:18px;height:18px}
+  .uw .pico .ico .mono{font-size:11px}
+  .uw .pcl{color:var(--muted);font-size:12px;white-space:nowrap}
+  .ptiles{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .pt{border-radius:8px;padding:6px 7px 5px;color:#fff;min-width:0;line-height:1.15}
+  .pt b{display:block;font-family:var(--mono);font-size:14.5px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pt span{display:block;font-size:10.5px;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pt.q{background:#1a8fc0} .pt.b{background:#b4392b} .pt.p{background:#d08a1c} .pt.d{background:#23874f}
+  .uw.down .pt{filter:grayscale(1);opacity:.5}
+  html[data-theme=matrix] .pt{background:rgba(0,255,65,.10);border:1px solid rgba(0,255,65,.28);color:var(--text)}
+  .uw .pbar{flex:1;height:10px;border-radius:99px;background:rgba(var(--ink),.08);overflow:hidden}
+  .uw .pbar i{display:block;height:100%;width:var(--v,0%);border-radius:99px;background:linear-gradient(90deg,var(--grad-a),var(--grad-b));transition:width .8s cubic-bezier(.2,.8,.2,1)}
   .uw{display:block;padding:12px 14px 11px;border-radius:14px;border:1px solid var(--line);background:var(--panel);backdrop-filter:blur(14px);
       color:inherit;text-decoration:none;transition:border-color .3s,box-shadow .3s}
   a.uw:hover{border-color:var(--line-2)}
@@ -590,7 +605,8 @@
   @keyframes upsPulse{50%{box-shadow:0 0 0 4px rgba(251,191,36,.14),0 0 40px -8px rgba(251,191,36,.4)}}
   @keyframes upsPulseR{50%{box-shadow:0 0 0 4px rgba(248,113,113,.16),0 0 40px -8px rgba(248,113,113,.45)}}
   .card.upsedit .desc{color:var(--accent)}
-  @media (max-width:1100px){ header{grid-template-columns:minmax(0,1fr) auto} .upsbox{grid-column:1/-1;order:3;width:auto;flex-direction:row;flex-wrap:wrap} .uw{flex:1 1 300px} }
+  @media (max-width:1100px){ header{grid-template-columns:minmax(0,1fr) auto} .upsbox{grid-column:1/-1;order:3;width:auto;flex-direction:row;flex-wrap:wrap;justify-content:stretch} .upsbox .uw{flex:1 1 300px;width:auto} }
+  @media (max-width:720px){ .uw .l4{display:none} .uw{padding:10px 12px 9px} }
   .utest{font-size:13px;margin-top:8px;min-height:18px;color:var(--muted)}
   .utest.ok{color:var(--up)} .utest.bad{color:var(--down)}
   @media (max-width:900px){ .btn .lbl{display:none} .card.wide{grid-column:auto} .node .bigstats{grid-template-columns:1fr 1fr} }
@@ -699,7 +715,7 @@
       <h1 id="title">Homelab</h1>
       <div class="sub" id="subtitle"></div>
     </div>
-    <div class="upsbox hide" id="upsBox" aria-label="UPS"></div>
+    <div class="upsbox hide" id="upsBox" aria-label="UPS and Pi-hole"></div>
     <div class="clock"><div class="time" id="time">--:--</div><div class="date" id="date"></div></div>
   </header>
 
@@ -765,7 +781,7 @@
 <dialog id="dlgItem"><form class="dlg" id="itemForm" novalidate>
   <h3 id="itemTitle">New service</h3>
   <p class="lead" id="itemLead">Fill in the address first and the IP and port are filled in for you.</p>
-  <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option><option value="synology">Synology NAS (SNMP)</option></select></div>
+  <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option><option value="synology">Synology NAS (SNMP)</option><option value="pihole">Pi-hole (shown at the top)</option></select></div>
   <div class="field"><label for="fName">Name *</label><input id="fName" maxlength="60" placeholder="e.g. Nextcloud"></div>
   <div class="field"><label for="fDesc">Description</label><input id="fDesc" maxlength="120" placeholder="e.g. CT 120 · file sync"></div>
   <div class="field"><label for="fUrl" id="fUrlLbl">Address (opened on click)</label><input id="fUrl" placeholder="https://192.168.1.10:8443"><div class="hint">Leave empty if the card should not be clickable.</div></div>
@@ -781,6 +797,13 @@
     <div class="field" style="margin-top:-6px"><div class="hint">Read-only. Use the read-only community of the network card (often <code>public</code>). The dashboard only reads the UPS, it never shuts anything down.</div></div>
     <button type="button" class="btn sm" id="upsTest">Test connection</button>
     <div class="utest" id="upsTestRes" style="margin-bottom:14px"></div>
+  </div>
+  <div id="piFields" class="hide">
+    <div class="field"><label for="fAppPw">Pi-hole app password</label>
+      <input id="fAppPw" type="password" maxlength="200" autocomplete="new-password" spellcheck="false" placeholder="paste the app password">
+      <div class="hint">In Pi-hole: <b>Settings → Web interface / API</b> → switch <b>Basic</b> to <b>Expert</b> → <b>Configure app password</b>. It is shown only once. The dashboard keeps it on the server and never shows it again; an app password cannot change Pi-hole's settings. Pi-hole v6 or newer.</div></div>
+    <button type="button" class="btn sm" id="piTest">Test connection</button>
+    <div class="utest" id="piTestRes" style="margin-bottom:14px"></div>
   </div>
   <div class="field"><label for="fIcon">Icon</label>
     <div class="iconrow"><div class="ico" id="fIconPrev"></div><input id="fIcon" placeholder="e.g. plex, synology, proxmox"></div>
@@ -1157,7 +1180,7 @@ function renderGroups(animate){
     if (!S.editing) wireFold(sec, "g:" + g.name);
     const grid = sec.querySelector(".cards");
     g.items.forEach((it, ii) => {
-      if (it.type === "ups"){ if (S.editing) upsEditCard(it, gi, ii, grid, sec, g); return; }
+      if (it.type === "ups" || it.type === "pihole"){ if (S.editing) upsEditCard(it, gi, ii, grid, sec, g); return; }
       if (it.type === "synology") return synCard(it, gi, ii, grid, sec, g);
       const link = !!it.url && !S.editing;
       const el = document.createElement(link ? "a" : "div");
@@ -1203,6 +1226,7 @@ function renderGroups(animate){
   renderUpsBox();
   applyStatus(S.results, false);
   applyUps(false);
+  applyPi();
   applySyn(false);
   filter(false);
   footer();
@@ -1210,7 +1234,8 @@ function renderGroups(animate){
 
 /* ---------- UPS ---------- */
 // UPS cards live in the header (between the title and the clock). In Edit mode a small card in the group lets you edit them.
-const upsKey = it => `${it.host}:${it.port || 161}`;
+const upsKey = it => `${it.host}:${it.port || (it.type === "pihole" ? 80 : 161)}`;
+const piItems = () => S.cfg.groups.flatMap(g => g.items.filter(it => it.type === "pihole"));
 const upsItems = () => S.cfg.groups.flatMap(g => g.items.filter(it => it.type === "ups"));
 function upsEditCard(it, gi, ii, grid, sec, g){
   const el = document.createElement("div");
@@ -1218,18 +1243,33 @@ function upsEditCard(it, gi, ii, grid, sec, g){
   el.innerHTML = `
     <div class="etools"><button class="ibtn" data-edit title="Edit">${SVG_EDIT}</button><button class="ibtn del" data-del title="Delete">${SVG_DEL}</button></div>
     <div class="top">${iconHTML(it.icon, it.name)}
-      <div class="meta"><div class="name">${esc(it.name)}</div><div class="desc">UPS · shown at the top of the page</div><div class="addr">SNMP · ${esc(it.host)}</div></div></div>`;
+      <div class="meta"><div class="name">${esc(it.name)}</div><div class="desc">${it.type === "pihole" ? "Pi-hole" : "UPS"} · shown at the top of the page</div><div class="addr">${it.type === "pihole" ? `API · ${esc(it.host)}${it.pwSet === false ? " · no app password yet" : ""}` : `SNMP · ${esc(it.host)}`}</div></div></div>`;
   glow(el); wireDrag(el, gi, ii);
   el.querySelector("[data-edit]").onclick = e => { e.preventDefault(); openItem(gi, ii); };
   el.querySelector("[data-del]").onclick = e => { e.preventDefault(); delItem(gi, ii); };
   el.addEventListener("dblclick", () => openItem(gi, ii));
   grid.appendChild(el);
-  S.cards.push({el, it, key:null, ups:upsKey(it), sec, text:`${it.name} ${it.host} ups ${g.name}`.toLowerCase()});
+  S.cards.push({el, it, key:null, ups:upsKey(it), sec, text:`${it.name} ${it.host} ${it.type} ${g.name}`.toLowerCase()});
 }
 function renderUpsBox(){
-  const box = $("#upsBox"), items = upsItems();
-  box.innerHTML = ""; S.upsW = [];
-  box.classList.toggle("hide", !items.length);
+  const box = $("#upsBox"), items = upsItems(), pis = piItems();
+  box.innerHTML = ""; S.upsW = []; S.piW = [];
+  box.classList.toggle("hide", !items.length && !pis.length);
+  pis.forEach(it => {
+    const el = document.createElement(it.url ? "a" : "div");
+    el.className = "uw pw";
+    if (it.url){ el.href = it.url; el.target = "_blank"; el.rel = "noopener"; }
+    el.innerHTML = `<div class="l1"><span class="pico">${iconHTML(it.icon || "pi-hole", it.name)}</span><span class="nm">${esc(it.name)}</span><span class="pcl"></span><span class="ubadge">…</span></div>
+      <div class="ptiles">
+        <div class="pt q"><b>–</b><span>queries</span></div>
+        <div class="pt b"><b>–</b><span>blocked</span></div>
+        <div class="pt p"><b>–</b><span>blocked %</span></div>
+        <div class="pt d"><b>–</b><span>on lists</span></div>
+      </div>
+      <div class="l3 perr hide"></div>`;
+    box.appendChild(el);
+    S.piW.push({el, it, key:upsKey(it)});
+  });
   items.forEach(it => {
     const el = document.createElement(it.url ? "a" : "div");
     el.className = "uw";
@@ -1246,6 +1286,30 @@ function fmtWhen(t){
   const d = new Date(t * 1000), today = new Date().toDateString() === d.toDateString();
   return (today ? "today " : d.toLocaleDateString("en-GB", {day:"numeric", month:"short"}) + " ")
     + d.toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"});
+}
+function applyPi(){
+  const n = v => v == null ? "–" : Number(v).toLocaleString("en-GB");
+  const big = v => v == null ? "–" : v >= 1e6 ? (v / 1e6).toFixed(v >= 1e7 ? 1 : 2) + "M" : n(v);
+  (S.piW || []).forEach(w => {
+    const r = (S.ups || {})[w.key], el = w.el, q = sel => el.querySelector(sel);
+    const badge = q(".ubadge"), err = q(".perr"), set = (c, v) => { q(`.pt.${c} b`).textContent = v; };
+    el.classList.toggle("down", !!r && !r.ok);
+    if (!r){ badge.className = "ubadge"; badge.textContent = "…"; return; }
+    if (!r.ok){
+      badge.className = "ubadge bad"; badge.textContent = "NO ANSWER";
+      ["q", "b", "p", "d"].forEach(c => set(c, "–")); q(".pcl").textContent = "";
+      err.textContent = r.error || "The Pi-hole does not answer"; err.classList.remove("hide");
+      el.title = r.error || ""; return;
+    }
+    err.classList.add("hide");
+    const on = r.blocking === "enabled";
+    badge.className = "ubadge " + (on ? "ok" : "warn");
+    badge.textContent = on ? "ACTIVE" : r.blocking === "disabled" ? (r.timer ? `PAUSED ${fmtDur(r.timer)}` : "NOT BLOCKING") : "UNKNOWN";
+    el.classList.toggle("onbat", !on);
+    set("q", n(r.total)); set("b", n(r.blocked)); set("p", r.percent == null ? "–" : `${r.percent}%`); set("d", big(r.domains));
+    q(".pcl").textContent = r.clients == null ? "" : `${n(r.clients)} clients`;
+    el.title = `${w.it.name}: ${n(r.total)} queries today, ${n(r.blocked)} blocked (${r.percent ?? "?"}%), ${n(r.clients)} active clients, ${n(r.domains)} domains on lists`;
+  });
 }
 function upsLevel(r){
   if (!r || !r.ok) return "bad";
@@ -1382,6 +1446,7 @@ async function poll(){
   } else if (!S.cfg._recovered) banner();
   applyStatus(S.results, ok || IS_FILE);
   applyUps(ok);
+  applyPi();
   applySyn(ok);
   S.lastCheck = Date.now(); tick(); restartRing();
 }
@@ -1976,6 +2041,7 @@ async function commit(mutate, label, {isUndo = false} = {}){
     S.cfg = r.services; banner();
     $("#ebUndo").disabled = !S.undo.length;
     renderGroups(false); poll();
+    if ((r.services.groups || []).some(g => g.items.some(it => it.type === "pihole"))) setTimeout(poll, 3500);   // first Pi-hole reading arrives a moment later
     if (label) toast(label + " ✓", isUndo ? {} : {action:undo, label:"Undo"});
     return true;
   } catch (err){
@@ -2041,7 +2107,9 @@ function openItem(gi, ii){
     editing = {gi, ii}; touched = {};
     const it = ii == null ? {name:"", desc:"", url:"", host:"", port:"", icon:""} : S.cfg.groups[gi].items[ii];
     $("#itemTitle").textContent = ii == null ? "New card" : `Edit ${it.name}`;
-    F("fType").value = ["ups", "synology"].includes(it.type) ? it.type : "svc"; F("fType").disabled = ii != null;
+    F("fType").value = ["ups", "synology", "pihole"].includes(it.type) ? it.type : "svc"; F("fType").disabled = ii != null;
+    F("fAppPw").value = ""; F("fAppPw").placeholder = it.pwSet ? "saved · leave empty to keep it" : "paste the app password";
+    $("#piTestRes").textContent = ""; $("#piTestRes").className = "utest";
     F("fComm").value = it.community || ""; F("fSnmp").value = it.snmpVer === "1" ? "1" : "2c";
     F("fComm").placeholder = ii != null && ["ups", "synology"].includes(it.type) && !it.community ? "unchanged" : "public";
     $("#upsTestRes").textContent = ""; $("#upsTestRes").className = "utest";
@@ -2055,8 +2123,16 @@ function openItem(gi, ii){
   });
 }
 function setItemType(){
-  const t = F("fType").value, ups = t === "ups", syn = t === "synology", snmp = ups || syn;
+  const t = F("fType").value, ups = t === "ups", syn = t === "synology", snmp = ups || syn, pi = t === "pihole";
   $("#upsFields").classList.toggle("hide", !snmp);
+  $("#piFields").classList.toggle("hide", !pi);
+  if (pi){
+    $("#itemLead").textContent = "Shows Pi-hole's numbers at the top of the page: queries, blocked and active clients. Read every 30 seconds with an app password; it only reads.";
+    $("#fHostLbl").textContent = "IP of the Pi-hole *"; $("#fUrlLbl").textContent = "Pi-hole web page (opened on click)";
+    F("fPort").placeholder = "80"; F("fName").placeholder = "e.g. Pi-hole"; F("fUrl").placeholder = "http://192.168.1.4/admin";
+    return;
+  }
+  F("fUrl").placeholder = "https://192.168.1.10:8443";
   $("#itemLead").textContent = ups
     ? "The dashboard reads the UPS network card over SNMP every 10 seconds. It only reads, it never shuts anything down."
     : syn ? "The dashboard reads the Synology over SNMP: health, temperature, disks and storage pools. Turn SNMP on in DSM first: Control Panel → Terminal & SNMP → SNMP. It only reads."
@@ -2085,12 +2161,25 @@ $("#upsTest").onclick = async () => {
     if (!F("fName").value && u.model){ F("fName").value = u.model; iconPreview(); }
   } catch (err){ res.className = "utest bad"; res.textContent = err.message; }
 };
+$("#piTest").onclick = async () => {
+  const res = $("#piTestRes");
+  res.className = "utest"; res.textContent = "Asking the Pi-hole…";
+  try {
+    const d = await api("api/ups/test", {method:"POST", body:{type:"pihole", host:F("fHost").value.trim(),
+                                         port:parseInt(F("fPort").value, 10) || 80, appPw:F("fAppPw").value}});
+    const u = d.ups, n = v => v == null ? "?" : Number(v).toLocaleString("en-GB");
+    res.className = "utest ok";
+    res.textContent = `✓ Blocking ${u.blocking} · ${n(u.total)} queries · ${u.percent ?? "?"}% blocked · ${n(u.clients)} clients`;
+    if (!F("fName").value){ F("fName").value = "Pi-hole"; iconPreview(); }
+  } catch (err){ res.className = "utest bad"; res.textContent = err.message; }
+};
 F("fUrl").addEventListener("input", () => {
   try {
     const u = new URL(F("fUrl").value.trim());
     if (!/^https?:$/.test(u.protocol)) return;
     if (!touched.host) F("fHost").value = u.hostname;
     if (["ups", "synology"].includes(F("fType").value)) return;
+    if (F("fType").value === "pihole" && !touched.port){ F("fPort").value = u.port || (u.protocol === "https:" ? 443 : 80); return; }
     if (!touched.port) F("fPort").value = u.port || (u.protocol === "https:" ? 443 : 80);
   } catch {}
 });
@@ -2107,6 +2196,8 @@ function validItem(it){
   if (!it.name) return it.type === "ups" ? "Give the UPS a name" : "Give the service a name";
   if (it.type === "ups" && !it.host) return "Enter the IP address of the UPS network card";
   if (it.type === "synology" && !it.host) return "Enter the IP address of the Synology";
+  if (it.type === "pihole" && !it.host) return "Enter the IP address of the Pi-hole";
+  if (it.type === "pihole" && it.appPw && !/^[\x21-\x7e]{1,200}$/.test(it.appPw)) return "The app password looks wrong (no spaces)";
   if (["ups", "synology"].includes(it.type) && it.community && !/^[\x21-\x7e]{1,64}$/.test(it.community)) return "The community may not contain spaces or special characters";
   if (it.url && !/^https?:\/\/\S+$/.test(it.url)) return "The address must start with http:// or https://";
   if (it.host && !/^[A-Za-z0-9.\-]{1,253}$/.test(it.host)) return "IP / hostname may only contain letters, digits, dots and hyphens";
@@ -2123,6 +2214,11 @@ $("#itemForm").onsubmit = async e => {
   if (["ups", "synology"].includes(F("fType").value)){
     Object.assign(it, {type:F("fType").value, port:it.port || 161, community:F("fComm").value.trim(), snmpVer:F("fSnmp").value});
     if (it.type === "synology" && !F("fIcon").value.trim()) it.icon = "synology";
+  }
+  if (F("fType").value === "pihole"){
+    Object.assign(it, {type:"pihole", port:it.port || 80});
+    if (F("fAppPw").value) it.appPw = F("fAppPw").value.trim();
+    if (!F("fIcon").value.trim()) it.icon = "pi-hole";
   }
   const bad = validItem(it);
   if (bad){ const el = $("#itemErr"); el.textContent = bad; el.classList.add("show"); return; }
