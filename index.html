@@ -885,7 +885,7 @@
 <dialog id="dlgItem"><form class="dlg" id="itemForm" novalidate>
   <h3 id="itemTitle">New service</h3>
   <p class="lead" id="itemLead">Fill in the address first and the IP and port are filled in for you.</p>
-  <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option><option value="synology">Synology NAS (SNMP)</option></select><div class="hint hide" id="typeHint" style="color:var(--warn-t)"></div></div>
+  <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option><option value="synology">NAS (SNMP) · Synology, QNAP, TrueNAS …</option></select><div class="hint hide" id="typeHint" style="color:var(--warn-t)"></div></div>
   <div class="field"><label for="fName">Name *</label><input id="fName" maxlength="60" placeholder="e.g. Nextcloud"></div>
   <div class="field"><label for="fDesc">Description</label><input id="fDesc" maxlength="120" placeholder="e.g. CT 120 · file sync"></div>
   <div class="field"><label for="fUrl" id="fUrlLbl">Address (opened on click)</label><input id="fUrl" placeholder="https://192.168.1.10:8443"><div class="hint">Leave empty if the card should not be clickable.</div></div>
@@ -1840,6 +1840,23 @@ function applySyn(record){
       q(".sy-chips").innerHTML = `<span class="ubadge bad">NO ANSWER</span><span class="pend sec" title="${esc(r.error || "")}">${esc(r.error || "The Synology does not answer")}</span>`;
       q(".sy-vols").innerHTML = ""; return;
     }
+    if (r.generic){
+      /* Not a Synology: standard SNMP only. It answers, what it is, uptime and space per volume. No health claims. */
+      el.classList.remove("crit"); badge.className = "ubadge ok"; badge.textContent = "ONLINE";
+      const up = r.uptime != null ? (r.uptime >= 86400 ? `${Math.floor(r.uptime / 86400)}d ${Math.floor(r.uptime % 86400 / 3600)}h` : `${Math.floor(r.uptime / 3600)}h ${Math.floor(r.uptime % 3600 / 60)}m`) : "";
+      q(".sy-chips").innerHTML = [
+        `<span class="ubadge ok" title="It answers over SNMP. Disk and pool health are only read on a Synology.">ONLINE</span>`,
+        `<span class="pend" title="${esc(r.os || "")}">${esc(r.vendor !== "NAS" && r.vendor !== "Linux" ? r.vendor : r.model)}</span>`,
+        up ? `<span class="pend" title="Up since the last restart">up ${up}</span>` : ""].join("");
+      q(".sy-vols").innerHTML = (r.volumes || []).map(x => {
+        const pct = (x.total - x.free) / x.total * 100, lv = stLevel(pct), nm = x.name.split("/").filter(Boolean).pop() || x.name;
+        return `<div class="nst2 ${lv}" title="${esc(`${x.name} · ${fmtSize(x.total - x.free)} of ${fmtSize(x.total)} used · ${fmtSize(x.free)} free`)}">
+          <span class="ni2">${ICO.drive}</span><b>${esc(nm)}</b><div class="stbar thin"><i style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div><em>${Math.round(pct)}%</em>
+          <small>${fmtSize(x.free)} free of ${fmtSize(x.total)}</small></div>`; }).join("")
+        || `<div class="hint" style="margin:0">No volumes reported over SNMP.</div>`;
+      if (record) S.synPrev[c.syn] = "ok";
+      return;
+    }
     const probs = synProblems(r), busy = r.pools.some(x => /scrubbing|parity checking|syncing|repairing|expanding|migrating/.test(x.status));
     const lvl = probs.length ? "bad" : (r.temp != null && r.temp >= 60) ? "warn" : "ok";
     el.classList.toggle("crit", lvl === "bad");
@@ -2573,12 +2590,12 @@ function setItemType(){
   F("fUrl").placeholder = "https://192.168.1.10:8443";
   $("#itemLead").textContent = ups
     ? "The dashboard reads the UPS network card over SNMP every 10 seconds. It only reads, it never shuts anything down."
-    : syn ? "The dashboard reads the Synology over SNMP: health, temperature, disks and storage pools. Turn SNMP on in DSM first: Control Panel → Terminal & SNMP → SNMP. It only reads."
+    : syn ? "The dashboard reads the NAS over SNMP. A Synology shows health, temperature, disks and storage pools (turn SNMP on in DSM: Control Panel → Terminal & SNMP → SNMP). Any other NAS (QNAP, TrueNAS, Unraid, ASUSTOR …) shows that it answers, its uptime and the space used on each volume. It only reads."
     : "Fill in the address first and the IP and port are filled in for you.";
-  $("#fHostLbl").textContent = ups ? "IP of the UPS network card *" : syn ? "IP of the Synology *" : "IP / hostname (checked)";
-  $("#fUrlLbl").textContent = ups ? "Web page of the UPS card (opened on click)" : syn ? "DSM web page (opened on click)" : "Address (opened on click)";
+  $("#fHostLbl").textContent = ups ? "IP of the UPS network card *" : syn ? "IP of the NAS *" : "IP / hostname (checked)";
+  $("#fUrlLbl").textContent = ups ? "Web page of the UPS card (opened on click)" : syn ? "Web page of the NAS (opened on click)" : "Address (opened on click)";
   F("fPort").placeholder = snmp ? "161" : "8443";
-  F("fName").placeholder = ups ? "e.g. Eaton 5PX" : syn ? "e.g. Synology NAS" : "e.g. Nextcloud";
+  F("fName").placeholder = ups ? "e.g. Eaton 5PX" : syn ? "e.g. Synology DS1821+ or QNAP TS-873A" : "e.g. Nextcloud";
 }
 F("fType").addEventListener("change", () => {
   const t = F("fType").value, snmp = t === "ups" || t === "synology", from = S.typeFrom;
@@ -2591,7 +2608,7 @@ F("fType").addEventListener("change", () => {
       F("fPort").value = p;
     }
     if (snmp && fromSnmp && !F("fComm").value) F("fComm").placeholder = "unchanged";
-    $("#typeHint").textContent = `Changing from ${({svc:"service", ups:"UPS", synology:"Synology"})[from]} to ${({svc:"service", ups:"UPS", synology:"Synology"})[t]}. Name, address, IP and icon are kept.`
+    $("#typeHint").textContent = `Changing from ${({svc:"service", ups:"UPS", synology:"NAS"})[from]} to ${({svc:"service", ups:"UPS", synology:"NAS"})[t]}. Name, address, IP and icon are kept.`
       + (snmp ? " Port 161 is SNMP; check the community and press Test connection." : " Check that the port is the one of the web page or service.");
   }
   $("#typeHint").classList.toggle("hide", from == null || t === from);
@@ -2607,6 +2624,11 @@ $("#upsTest").onclick = async () => {
     const u = d.ups;
     res.className = "utest ok";
     if (syn){
+      if (u.generic){
+        res.textContent = `✓ ${u.vendor !== "NAS" && u.vendor !== "Linux" ? u.vendor + " · " : ""}${u.model} · ${u.volumes.length} volume${u.volumes.length === 1 ? "" : "s"}. Not a Synology, so the card shows that it answers, uptime and space used (no disk or pool health).`;
+        if (!F("fName").value){ F("fName").value = [u.vendor !== "NAS" && u.vendor !== "Linux" ? u.vendor : "", u.model].filter(Boolean).join(" "); iconPreview(); }
+        return;
+      }
       res.textContent = `✓ ${u.model} · ${u.dsm || "DSM"} · system ${u.status} · ${u.disks.length} disks · ${u.pools.length} pools`;
       if (!F("fName").value){ F("fName").value = `Synology ${u.model}`; iconPreview(); }
       return;
@@ -2676,7 +2698,7 @@ $("#itemForm").onsubmit = async e => {
   if (!it.icon) it.icon = guessIcon({name:it.name});
   if (["ups", "synology"].includes(F("fType").value)){
     Object.assign(it, {type:F("fType").value, port:it.port || 161, community:F("fComm").value.trim(), snmpVer:F("fSnmp").value});
-    if (it.type === "synology" && !F("fIcon").value.trim()) it.icon = "synology";
+    if (it.type === "synology" && !F("fIcon").value.trim()) it.icon = /qnap/i.test(it.name) ? "qnap" : /truenas/i.test(it.name) ? "truenas" : /unraid/i.test(it.name) ? "unraid" : "synology";
   }
   if (!$("#wolFields").classList.contains("hide") && it.host){
     if (F("fWol").checked){ it.wol = true; const m = F("fMac").value.trim(); if (m) it.mac = m; }

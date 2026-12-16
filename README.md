@@ -465,7 +465,7 @@ If a guest is on a different VLAN or subnet than the dashboard, your router/fire
 | Dashboard IP | Guest | TCP **22** | SSH for check / update / reboot |
 | Dashboard IP | Proxmox host | TCP **8006** | Proxmox API |
 | Dashboard IP | UPS network card | UDP **161** | SNMP, only if you add a UPS card |
-| Dashboard IP | Synology | UDP **161** | SNMP, only if you add a Synology card |
+| Dashboard IP | NAS | UDP **161** | SNMP, only if you add a NAS card |
 | Dashboard IP | Pi-hole | TCP **80** (or 443) | Pi-hole API, only if you add a Pi-hole panel |
 | Dashboard IP | Internet (ntfy.sh) | TCP **443** | Phone notifications, only if you turn them on |
 
@@ -483,13 +483,15 @@ Press **Edit** (top right). Now you can:
 
 Press **🔒 Lock** when you are done. Every save is validated, and the last versions are kept in `/var/lib/homelab-dashboard/backups/`.
 
-### Step 8 · Add your Synology (optional)
+### Step 8 · Add your NAS (optional)
 
-1. In DSM: **Control Panel → Terminal & SNMP → SNMP** → tick **Enable SNMP service** and **SNMPv1, SNMPv2c service**, set a community (often `public`) → **Apply**.
-2. In the dashboard: **Edit → + Add card → Type: Synology NAS (SNMP)**.
-3. Fill in the **IP of the Synology**, the **community** and the **SNMP version**, press **Test connection**, then **Save**.
+Works with any NAS that speaks SNMP. A **Synology** shows the most: health, DSM version, temperature, every drive, storage pools and volumes. Any **other NAS** (QNAP, TrueNAS, Unraid, ASUSTOR, OpenMediaVault …) shows that it answers, what it is, its uptime and the space used on each volume. Disk and pool health are not part of standard SNMP, so for those the card does not claim anything about them.
 
-Like the UPS, it only reads. Nothing is installed on the Synology.
+1. Turn SNMP on in the NAS. Synology: **Control Panel → Terminal & SNMP → SNMP** → tick **Enable SNMP service** and **SNMPv1, SNMPv2c service**, set a community (often `public`) → **Apply**. QNAP: **Control Panel → Network & File Services → SNMP**. TrueNAS: **System Settings → Services → SNMP**.
+2. In the dashboard: **Edit → + Add card → Type: NAS (SNMP)**. An existing card can also be switched to this type.
+3. Fill in the **IP of the NAS**, the **community** and the **SNMP version**, press **Test connection**, then **Save**.
+
+Like the UPS, it only reads. Nothing is installed on the NAS.
 
 ### Step 9 · Add your UPS (optional)
 

@@ -244,7 +244,7 @@ def validate_services(data, old_comm=None):
                     "url": url, "host": host, "port": port if host else (port or 0), "icon": icon}
             if it.get("type") in ("ups", "synology"):
                 if not host:
-                    raise ValueError(f"{where} needs the IP address of the " + ("Synology" if it.get("type") == "synology" else "UPS network card"))
+                    raise ValueError(f"{where} needs the IP address of the " + ("NAS" if it.get("type") == "synology" else "UPS network card"))
                 comm = it.get("community")
                 if comm in (None, ""):
                     comm = (old_comm or {}).get(f"{host}:{port or 161}", "")
@@ -505,6 +505,64 @@ def syno_read(host, port, community, version):
     }
 
 
+# ---------------------------------------------------------------- any other NAS via standard SNMP (read-only)
+# QNAP, TrueNAS, Unraid, ASUSTOR, OpenMediaVault ... all answer the standard SNMPv2-MIB and HOST-RESOURCES-MIB.
+# That gives: what it is, uptime and the space used on each volume. Disk and pool health are not in the standard
+# MIBs, so this card never claims anything about them.
+_HR = "1.3.6.1.2.1.25.2.3.1"
+SKIP_MOUNTS = ("/boot", "/dev", "/proc", "/sys", "/run", "/tmp", "/var", "/etc", "/usr", "/snap", "/mnt/.ix", "/.")
+
+
+def nas_vendor(descr):
+    d = (descr or "").lower()
+    for key, name in (("synology", "Synology"), ("qnap", "QNAP"), ("truenas", "TrueNAS"), ("freenas", "TrueNAS"),
+                      ("unraid", "Unraid"), ("asustor", "ASUSTOR"), ("openmediavault", "OpenMediaVault"),
+                      ("terramaster", "TerraMaster"), ("ugreen", "UGREEN"), ("freebsd", "FreeBSD"), ("linux", "Linux")):
+        if key in d:
+            return name
+    return "NAS"
+
+
+def generic_nas_read(host, port, community, version):
+    sysv = snmp_get(host, port, community, version, ["1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.3.0", "1.3.6.1.2.1.1.5.0"])
+    descr, ticks, sname = sysv.get("1.3.6.1.2.1.1.1.0"), sysv.get("1.3.6.1.2.1.1.3.0"), sysv.get("1.3.6.1.2.1.1.5.0")
+    if descr is None and ticks is None:
+        raise OSError("no standard SNMP data from this machine")
+    cols = {}
+    for c in (3, 4, 5, 6):                                  # descr, allocation units, size, used
+        for oid, val in snmp_walk(host, port, community, version, f"{_HR}.{c}", limit=300):
+            cols.setdefault(oid.rsplit(".", 1)[-1], {})[c] = val
+    vols = []
+    for row in cols.values():
+        name, unit, size, used = row.get(3), row.get(4), row.get(5), row.get(6)
+        if not isinstance(name, str) or not name.startswith("/") or not all(isinstance(x, int) for x in (unit, size, used)):
+            continue
+        if name == "/" or name.startswith(SKIP_MOUNTS):
+            continue
+        total, usedb = size * unit, used * unit
+        if total < 20 * 1024 ** 3:                         # skip small system partitions
+            continue
+        vols.append({"name": name, "total": total, "free": max(0, total - usedb)})
+    vols.sort(key=lambda v: v["name"])
+    top = [v for v in vols if not any(v["name"].startswith(o["name"].rstrip("/") + "/") for o in vols if o is not v)]
+    top.sort(key=lambda v: -v["total"])
+    os_txt = re.sub(r"\s+", " ", str(descr or "")).strip()
+    return {"ok": True, "generic": True, "vendor": nas_vendor(os_txt), "model": str(sname or "")[:60] or nas_vendor(os_txt),
+            "os": os_txt[:120], "uptime": int(ticks // 100) if isinstance(ticks, int) else None,
+            "status": "unknown", "power": "unknown", "fans": "unknown", "temp": None, "upgrade": False,
+            "disks": [], "pools": [], "volumes": top[:6]}
+
+
+def nas_read(host, port, community, version):
+    """A NAS card: the full Synology reading when it is a Synology, otherwise the standard reading."""
+    try:
+        return syno_read(host, port, community, version)
+    except OSError as exc:
+        if "does not look like a Synology" not in str(exc):
+            raise
+    return generic_nas_read(host, port, community, version)
+
+
 def ups_read(host, port, community, version):
     oids = list(UPS_OIDS.values())
     try:
@@ -574,7 +632,7 @@ def ups_poll_once():
         key, it = item
         host, port = key.rsplit(":", 1)
         try:
-            read = syno_read if it.get("type") == "synology" else ups_read
+            read = nas_read if it.get("type") == "synology" else ups_read
             r = read(host, int(port), it.get("community") or "public", it.get("snmpVer") or "2c")
             r["kind"] = it.get("type")
             return key, r
@@ -4158,7 +4216,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if len(comm) > 64:
                     return self._json({"error": "The community is too long"}, 400)
                 try:
-                    read = syno_read if body.get("type") == "synology" else ups_read
+                    read = nas_read if body.get("type") == "synology" else ups_read
                     return self._json({"ok": True, "ups": read(host, port, comm, "1" if str(body.get("snmpVer")) == "1" else "2c")})
                 except (OSError, ValueError, IndexError) as exc:
                     return self._json({"error": f"No answer from {host}: {exc}"}, 502)
