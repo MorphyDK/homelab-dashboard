@@ -85,6 +85,9 @@ A compact card for your Synology over SNMP: health badge, DSM version and *updat
 ### 🔋 UPS and Pi-hole at the top
 Battery, runtime, load and input voltage straight from your UPS network card (SNMP), in a slim panel next to the clock. During a power cut the battery drains live, a banner appears, and every outage is logged. Next to it, a Pi-hole panel shows today's queries, how many were blocked and the active clients (Pi-hole v6).
 
+### 🔔 Notifications on your phone
+Get a message through the free [ntfy](https://ntfy.sh) app when a service has been down for 2 minutes (and when it is back), when the power goes and the UPS takes over, when the Proxmox host stops answering or a machine that starts at boot has stopped, and once a day when updates are waiting. Quiet hours make them silent at night, except a power cut. If the internet is down (a power cut often takes the router with it), messages wait and go out as soon as it is back.
+
 ### 📱 An app on your phone
 Add it to your iPhone or Android home screen and it opens full screen with its own icon, like a real app.
 
@@ -455,6 +458,7 @@ If a guest is on a different VLAN or subnet than the dashboard, your router/fire
 | Dashboard IP | UPS network card | UDP **161** | SNMP, only if you add a UPS card |
 | Dashboard IP | Synology | UDP **161** | SNMP, only if you add a Synology card |
 | Dashboard IP | Pi-hole | TCP **80** (or 443) | Pi-hole API, only if you add a Pi-hole panel |
+| Dashboard IP | Internet (ntfy.sh) | TCP **443** | Phone notifications, only if you turn them on |
 
 On UniFi for example: *Settings → Security → Firewall* with two rules between the two zones.
 
@@ -496,9 +500,19 @@ The community is only shown to someone who is logged in. Visitors on your LAN se
 3. Tick **Show Pi-hole's numbers at the top of the page** and paste the **app password**.
 4. Press **Test connection**. You should see *Blocking enabled* and today's numbers. Then **Save**.
 
-The card itself keeps working as before (up/down). Untick the switch to remove the panel; the app password is deleted too.
+Like the UPS, the card then moves to the top: it is hidden in its group and only shown there in **Edit**. Click the panel to open Pi-hole. Untick the switch to get the card back; the app password is deleted too.
 
 The panel shows the share of queries blocked today, the number of queries and blocked queries, active clients and the domains on your block lists. It is read every 30 seconds. The app password stays on the dashboard's server and is never shown again; to change it, paste a new one.
+
+### Step 11 · Notifications on your phone (optional)
+
+1. **Edit → Page settings → Phone notifications → Set up…** and switch on **Send notifications to my phone**.
+2. Install the **ntfy** app ([App Store](https://apps.apple.com/app/ntfy/id1625396347) · [Google Play](https://play.google.com/store/apps/details?id=io.heckel.ntfy)) and allow notifications.
+3. In the app, tap **+** and paste the topic the dashboard shows (press **Copy**). Keep the server as `ntfy.sh`.
+4. Press **Send test message**. Your phone should say *Hello from your homelab*.
+5. Choose what you want to hear about and, if you like, quiet hours. **Save**.
+
+The topic is a long random name and works like a password: anyone who knows it can read your messages, so keep it to yourself. If you think someone knows it, use **Advanced → Make a new topic**. Running your own ntfy server? Enter its address under **Advanced**. Tapping a message opens the dashboard.
 
 <br>
 
@@ -540,6 +554,7 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 | **Synology** | SNMP GET/GETNEXT only (reading). The dashboard cannot change anything on the NAS. |
 | **UPS** | SNMP GET only (read-only community). There is no SET in the code, so the dashboard cannot change or switch off the UPS. |
 | **Pi-hole** | Reads the summary with a Pi-hole *app password*. App sessions cannot change Pi-hole's settings, and the dashboard only calls read endpoints. The app password is kept in `config.json` (readable only by the dashboard user), never in `services.json`, and is never sent to the browser. |
+| **Phone notifications** | Off by default. The dashboard only *sends* to ntfy and never receives anything from it. Messages hold names and states only ("Plex is down"), never passwords, IPs of your guests or keys. The topic is a 32-character random name kept in `config.json`, shown only to you when logged in. |
 | **The dashboard service** | Runs as its own system user `dashboard` without a login shell. |
 | **Self-update** | Runs as root, so it trusts nothing the web process can write: the GitHub repository comes from a root-owned file (`/etc/homelab-dashboard/update-repo`), code backups live in a root-only folder, and no symlinks are followed. The release tag must match `VERSION`. |
 | **Releases** | Not signed: whoever controls the GitHub account controls what gets installed. Protect it with **two-factor authentication**, or turn off automatic updates and update by hand. |

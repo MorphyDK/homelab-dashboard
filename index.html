@@ -273,6 +273,7 @@
   .switch input::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .2s}
   .switch input:checked{background:var(--accent)}
   .switch input:checked::after{transform:translateX(18px)}
+  .switch span{flex:1;line-height:1.45} #ntBody .field label.switch{display:flex;align-items:flex-start} #ntBody label.switch input{margin-top:-1px}
 
   /* ---------- update panel ---------- */
   .drawer{position:fixed;top:0;right:0;bottom:0;width:min(680px,100vw);background:rgba(var(--surf),.97);border-left:1px solid var(--line-2);
@@ -800,7 +801,7 @@
   </div>
   <div id="piFields" class="hide">
     <div class="field"><label class="switch"><input type="checkbox" id="fPiOn"> Show Pi-hole's numbers at the top of the page</label>
-      <div class="hint">This card stays as it is (up/down). Ticking this adds a panel with today's queries, blocked queries and clients next to the UPS. Pi-hole v6.</div></div>
+      <div class="hint">Shows today's queries, blocked queries and clients in a panel next to the UPS. Click the panel to open Pi-hole. Like the UPS, the card then only shows here in Edit. Pi-hole v6.</div></div>
     <div id="piPw" class="hide">
       <div class="field"><label for="fAppPw">Pi-hole app password</label>
         <input id="fAppPw" type="password" maxlength="200" autocomplete="new-password" spellcheck="false" placeholder="paste the app password">
@@ -838,6 +839,9 @@
   <div class="field"><label>HTTPS (encrypted connection)</label>
     <div class="tlsrow"><span id="sTlsState" class="tlsst">…</span><button type="button" class="btn sm" id="sTlsBtn">Set up…</button></div>
     <div class="hint">Encrypts everything between your devices and the dashboard, including your password.</div></div>
+  <div class="field"><label>Phone notifications</label>
+    <div class="tlsrow"><span id="sNtState" class="tlsst">…</span><button type="button" class="btn sm" id="sNtBtn">Set up…</button></div>
+    <div class="hint">A message on your phone when something goes down, the power goes or updates are waiting.</div></div>
   <div class="formerr" id="setErr"></div>
   <div class="btns"><button type="button" class="btn sm" data-close>Cancel</button><button class="btn sm primary">Save</button></div>
 </form></dialog>
@@ -849,6 +853,38 @@
   <div id="tlsBody"></div>
   <div class="formerr" id="tlsErr"></div>
   <div class="btns"><button class="btn sm" value="close">Close</button></div>
+</form></dialog>
+
+<!-- phone notifications -->
+<dialog id="dlgNotify" style="width:min(600px,calc(100vw - 32px))"><form class="dlg" id="ntForm" novalidate>
+  <h3>📱 Phone notifications</h3>
+  <p class="lead">Messages go through the free <b>ntfy</b> app. Nothing to install in your homelab, and it works when you are away from home too.</p>
+  <div class="field"><label class="switch"><input type="checkbox" id="ntOn"> Send notifications to my phone</label></div>
+  <div id="ntBody">
+    <div class="field"><label>1 · Install the ntfy app</label>
+      <div class="hint" style="margin-top:0"><a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noopener">App Store (iPhone)</a> · <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener">Google Play (Android)</a>. Allow notifications when it asks.</div></div>
+    <div class="field"><label>2 · In the app, tap <b>+</b> and paste this topic</label>
+      <div style="display:flex;gap:8px"><input id="ntTopic" readonly style="font-family:var(--mono);font-size:13px"><button type="button" class="btn sm" id="ntCopy" style="height:42px">Copy</button></div>
+      <div class="hint" id="ntSrvHint">Keep the server as <b>ntfy.sh</b>. The topic works like a password: anyone who knows it can read your messages, so don't share it.</div></div>
+    <div class="field"><label>3 · Send a test</label>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button type="button" class="btn sm" id="ntTest">Send test message</button><span class="utest" id="ntTestRes" style="margin:0"></span></div></div>
+    <div class="field"><label>Tell me when</label>
+      <label class="switch" style="margin:6px 0"><input type="checkbox" id="ntEvServices"> <span>A service is down for 2 minutes, and when it is back</span></label>
+      <label class="switch" style="margin:6px 0"><input type="checkbox" id="ntEvUps"> <span>The power goes (UPS on battery), the battery runs low, the power is back</span></label>
+      <label class="switch" style="margin:6px 0"><input type="checkbox" id="ntEvProxmox"> <span>The Proxmox host stops answering, or a machine that starts at boot has stopped</span></label>
+      <label class="switch" style="margin:6px 0"><input type="checkbox" id="ntEvUpdates"> <span>Updates are waiting (at most once a day, at 10:00, only when something new is waiting)</span></label></div>
+    <div class="field"><label class="switch"><input type="checkbox" id="ntQuiet"> Quiet hours</label>
+      <div id="ntQuietTimes" style="display:flex;gap:10px;align-items:center;margin-top:8px"><span class="hint" style="margin:0">From</span><input type="time" id="ntFrom" style="width:150px"><span class="hint" style="margin:0">to</span><input type="time" id="ntTo" style="width:150px"></div>
+      <div class="hint">Messages still arrive, but without sound. A power cut and the Proxmox host going away always make a sound.</div></div>
+    <details class="field"><summary class="hint" style="cursor:pointer;margin:0">Advanced</summary>
+      <div class="field" style="margin-top:10px"><label for="ntServer">ntfy server</label><input id="ntServer" placeholder="https://ntfy.sh" spellcheck="false">
+        <div class="hint">Only change this if you run your own ntfy server.</div></div>
+      <button type="button" class="btn sm" id="ntNewTopic">Make a new topic</button>
+      <div class="hint">If you think someone knows your topic. You then subscribe to the new one in the app.</div></details>
+    <div class="note" id="ntStatus" style="margin-bottom:14px"></div>
+  </div>
+  <div class="formerr" id="ntErr"></div>
+  <div class="btns"><button type="button" class="btn sm" data-close>Close</button><button class="btn sm primary">Save</button></div>
 </form></dialog>
 
 <!-- console hint -->
@@ -958,6 +994,80 @@ async function tlsStateLine(){
     $("#sTlsBtn").textContent = t.state === "on" ? "Manage…" : "Set up…";
   } catch { el.textContent = "Unknown"; }
 }
+/* ================================================================ phone notifications (ntfy) */
+const NT_EV = {services:"ntEvServices", ups:"ntEvUps", proxmox:"ntEvProxmox", updates:"ntEvUpdates"};
+async function ntStateLine(){
+  const el = $("#sNtState"); el.className = "tlsst"; el.textContent = "…";
+  try {
+    const n = await api("api/notify");
+    el.textContent = n.on ? (n.error ? "On, but can't send right now" : "On") : "Off";
+    el.classList.toggle("on", n.on && !n.error); el.classList.toggle("bad", n.on && !!n.error);
+    $("#sNtBtn").textContent = n.on ? "Manage…" : "Set up…";
+  } catch { el.textContent = "Unknown"; }
+}
+function ntErr(msg){ const el = $("#ntErr"); el.textContent = msg || ""; el.classList.toggle("show", !!msg); }
+function ntShow(n){
+  S.nt = n;
+  F("ntOn").checked = n.on; $("#ntBody").classList.toggle("hide", !n.on);
+  F("ntTopic").value = n.topic || "";
+  for (const [k, id] of Object.entries(NT_EV)) F(id).checked = !!n.events[k];
+  F("ntQuiet").checked = n.quiet; F("ntFrom").value = n.qFrom; F("ntTo").value = n.qTo;
+  $("#ntQuietTimes").style.opacity = n.quiet ? "1" : ".45";
+  F("ntServer").value = n.server === "https://ntfy.sh" ? "" : n.server;
+  const own = n.server !== "https://ntfy.sh";
+  $("#ntSrvHint").innerHTML = (own ? `In the app, choose <b>Use another server</b> and enter <b>${esc(n.server)}</b>.` : "Keep the server as <b>ntfy.sh</b>.")
+    + " The topic works like a password: anyone who knows it can read your messages, so don't share it.";
+  const st = [];
+  if (n.error) st.push(`⚠ Can't reach ntfy right now: ${esc(n.error)}.` + (n.waiting ? ` ${n.waiting} message${n.waiting > 1 ? "s" : ""} waiting, they go out as soon as it works again.` : ""));
+  else if (n.sentAt) st.push(`Last message: <b>${esc(n.lastTitle || "")}</b>, ${new Date(n.sentAt * 1000).toLocaleString()}.`);
+  else st.push("No messages sent yet.");
+  if (n.quietNow) st.push("Quiet hours right now.");
+  $("#ntStatus").innerHTML = st.join(" ");
+}
+function ntBody(){
+  const ev = {}; for (const [k, id] of Object.entries(NT_EV)) ev[k] = F(id).checked;
+  let tz = ""; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch {}
+  return {on:F("ntOn").checked, events:ev, quiet:F("ntQuiet").checked, qFrom:F("ntFrom").value || "22:00", qTo:F("ntTo").value || "07:00",
+          server:F("ntServer").value.trim() || "https://ntfy.sh", tz, click:location.origin};
+}
+async function ntSave(extra = {}){
+  ntErr("");
+  try { const d = await api("api/notify", {method:"POST", body:{...ntBody(), ...extra}}); ntShow(d.notify); return true; }
+  catch (err){ ntErr(err.message); return false; }
+}
+async function openNotify(){
+  ntErr(""); $("#ntTestRes").textContent = ""; $("#ntTestRes").className = "utest";
+  try { ntShow(await api("api/notify")); } catch (err){ ntErr(err.message); }
+  $("#dlgNotify").showModal();
+}
+$("#sNtBtn").onclick = () => openNotify();
+$("#ntOn").addEventListener("change", async () => {
+  $("#ntBody").classList.toggle("hide", !F("ntOn").checked);
+  if (F("ntOn").checked !== !!S.nt?.on) { await ntSave(); ntStateLine(); }
+});
+$("#ntQuiet").addEventListener("change", () => { $("#ntQuietTimes").style.opacity = F("ntQuiet").checked ? "1" : ".45"; });
+$("#ntCopy").onclick = async () => {
+  const inp = $("#ntTopic");
+  try { await navigator.clipboard.writeText(inp.value); }
+  catch { inp.select(); document.execCommand("copy"); }
+  $("#ntCopy").textContent = "Copied ✓"; setTimeout(() => $("#ntCopy").textContent = "Copy", 1800);
+};
+$("#ntTopic").onclick = e => e.target.select();
+$("#ntTest").onclick = async () => {
+  const res = $("#ntTestRes"); res.className = "utest"; res.textContent = "Sending…";
+  if (!await ntSave()){ res.textContent = ""; return; }
+  try { await api("api/notify/test", {method:"POST", body:{}}); res.className = "utest ok"; res.textContent = "✓ Sent. Check your phone."; ntShow(await api("api/notify")); }
+  catch (err){ res.className = "utest bad"; res.textContent = err.message; }
+};
+$("#ntNewTopic").onclick = async () => {
+  if (!await confirmBox("Make a new topic?", "The old topic stops getting messages. You then subscribe to the new topic in the ntfy app.", "Make new topic")) return;
+  if (await ntSave({newTopic:true})) toast("New topic made. Subscribe to it in the app.");
+};
+$("#ntForm").onsubmit = async e => {
+  e.preventDefault();
+  if (await ntSave()){ $("#dlgNotify").close(); ntStateLine(); toast("Notifications saved"); }
+};
+
 async function openTls(){
   $("#tlsErr").classList.remove("show");
   $("#dlgTls").showModal();
@@ -1186,6 +1296,7 @@ function renderGroups(animate){
     g.items.forEach((it, ii) => {
       if (it.type === "ups" || it.type === "pihole"){ if (S.editing) upsEditCard(it, gi, ii, grid, sec, g); return; }
       if (it.type === "synology") return synCard(it, gi, ii, grid, sec, g);
+      if (it.pihole === true && !S.editing) return;   /* shown at the top instead, like the UPS */
       const link = !!it.url && !S.editing;
       const el = document.createElement(link ? "a" : "div");
       el.className = "card svc" + (animate ? " anim" : "");
@@ -2252,7 +2363,7 @@ $("#ebSettings").onclick = () => {
   renderThemePicker();
   F("sAuto").checked = !!S.ver?.autoUpdate; F("sAuto").disabled = !S.ver?.repo;
   $("#setErr").classList.remove("show"); $("#dlgSettings").showModal();
-  tlsStateLine();
+  tlsStateLine(); ntStateLine();
 };
 $("#sTlsBtn").onclick = () => openTls();
 $("#setForm").onsubmit = async e => {

@@ -29,6 +29,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -1887,6 +1888,396 @@ def version_info(force=False):
             "selfUpdate": read_json(UPDATE_STATUS, None), "requested": os.path.exists(UPDATE_REQ)}
 
 
+# ---------------------------------------------------------------- phone notifications (ntfy)
+#
+# Short messages ("Plex is down", "UPS on battery") to an ntfy topic, read by the ntfy app on the phone.
+# Off until it is set up in Page settings. The topic name is the secret: a long random name kept in
+# config.json and shown only to the logged-in owner. Messages never contain passwords or keys.
+# A message that cannot be sent (no internet during a power cut) waits and goes out later, with the time
+# it happened. Nothing is ever received from ntfy: the dashboard only sends.
+
+NTFY_DEFAULT = "https://ntfy.sh"
+NOTIFY_EVERY = 30          # seconds between looks
+DOWN_AFTER = 120           # something must be down this long before a message goes out
+SUMMARY_AT = 10 * 60       # the daily "updates waiting" message, minutes after midnight (10:00)
+NOTIFY_STATE = os.path.join(STATE, "notify.json")
+NOTIFY_EVENTS = ("services", "ups", "proxmox", "updates")
+TOPIC_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+HM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+TZ_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+\-/]{0,60}$")
+ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]{1,260}$")
+_nt = {"queue": [], "svc": {}, "ups": {}, "guests": {}, "host": {},
+       "error": None, "sentAt": 0, "lastTitle": ""}
+_nt_lock = threading.Lock()
+
+
+def ntfy_cfg(cfg=None):
+    cfg = cfg if cfg is not None else load_config()
+    n = cfg.get("ntfy") if isinstance(cfg.get("ntfy"), dict) else {}
+    ev = n.get("events") if isinstance(n.get("events"), dict) else {}
+    return {"on": bool(n.get("on")), "server": n.get("server") or NTFY_DEFAULT, "topic": n.get("topic") or "",
+            "events": {k: bool(ev.get(k, True)) for k in NOTIFY_EVENTS},
+            "quiet": bool(n.get("quiet")), "qFrom": n.get("qFrom") or "22:00", "qTo": n.get("qTo") or "07:00",
+            "tz": n.get("tz") or "", "click": n.get("click") or ""}
+
+
+def new_topic():
+    return "homelab-" + "".join(secrets.choice("abcdefghijkmnpqrstuvwxyz23456789") for _ in range(24))
+
+
+def _now_local(n, ts=None):
+    """The owner's local time (the browser's time zone, saved with the settings)."""
+    ts = time.time() if ts is None else ts
+    try:
+        from zoneinfo import ZoneInfo
+        if n.get("tz"):
+            import datetime
+            d = datetime.datetime.fromtimestamp(ts, ZoneInfo(n["tz"]))
+            return d.hour * 60 + d.minute, d.strftime("%H:%M"), d.strftime("%Y-%m-%d")
+    except Exception:  # noqa: BLE001 - unknown zone or no tzdata: fall back to the container's clock
+        pass
+    t = time.localtime(ts)
+    return t.tm_hour * 60 + t.tm_min, time.strftime("%H:%M", t), time.strftime("%Y-%m-%d", t)
+
+
+def _hm(s):
+    m = HM_RE.match(s or "")
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else 0
+
+
+def is_quiet(n, ts=None):
+    if not n["quiet"]:
+        return False
+    m, f, t = _now_local(n, ts)[0], _hm(n["qFrom"]), _hm(n["qTo"])
+    if f == t:
+        return False
+    return f <= m < t if f < t else (m >= f or m < t)
+
+
+def ntfy_send(n, msg):
+    """One message to ntfy (JSON publishing, so any letters work). Raises OSError when it can't be sent."""
+    body = {"topic": n["topic"], "title": msg["title"][:120], "message": msg["body"][:1000],
+            "priority": msg["prio"], "tags": msg.get("tags", [])}
+    if n.get("click"):
+        body["click"] = n["click"]
+    req = urllib.request.Request(n["server"].rstrip("/"), data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "User-Agent": "MorphyDK-Homelab-Dashboard"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            r.read(2000)
+    except urllib.error.HTTPError as exc:
+        raise OSError(f"ntfy answered {exc.code}") from None
+    except (urllib.error.URLError, ValueError, ssl.SSLError) as exc:
+        raise OSError(str(getattr(exc, "reason", "") or exc)) from None
+
+
+def notify(kind, title, body, prio=3, tags=(), urgent=False):
+    """Queues a message. kind is one of NOTIFY_EVENTS; urgent ones ignore quiet hours."""
+    n = ntfy_cfg()
+    if not (n["on"] and n["topic"] and n["events"].get(kind)):
+        return
+    with _nt_lock:
+        _nt["queue"].append({"title": title, "body": body, "prio": prio, "tags": list(tags),
+                             "urgent": urgent, "at": time.time()})
+        del _nt["queue"][:-30]                      # never more than 30 waiting
+
+
+def _flush(n):
+    with _nt_lock:
+        q = list(_nt["queue"])
+    for msg in q:
+        m = dict(msg)
+        if is_quiet(n, msg["at"]) and not msg["urgent"]:
+            m["prio"] = min(m["prio"], 2)            # quiet hours: no sound
+        if time.time() - msg["at"] > 180:            # sent late (e.g. the internet was down)
+            m["body"] += f"\n(happened at {_now_local(n, msg['at'])[1]})"
+        try:
+            ntfy_send(n, m)
+        except OSError as exc:
+            with _nt_lock:
+                _nt["error"] = str(exc)
+            return                                   # try again next round, in the same order
+        with _nt_lock:
+            if msg in _nt["queue"]:
+                _nt["queue"].remove(msg)
+            _nt.update(error=None, sentAt=int(time.time()), lastTitle=msg["title"])
+
+
+def _names(lst, most=4):
+    return ", ".join(lst[:most]) + (f" and {len(lst) - most} more" if len(lst) > most else "")
+
+
+def _mins(sec):
+    sec = max(0, int(sec))
+    if sec < 3600:
+        return f"{max(1, sec // 60)} min"
+    return f"{sec // 3600} h {sec % 3600 // 60} min"
+
+
+def _watch(store, key, bad, now, label):
+    """Tracks one thing that can be down. Returns 'down' once it has been bad for DOWN_AFTER,
+    'up' when it comes back after a 'down', else None."""
+    s = store.setdefault(key, {"since": None, "sent": False, "label": label})
+    s["label"] = label
+    if bad:
+        if s["since"] is None:
+            s["since"] = now
+        if not s["sent"] and now - s["since"] >= DOWN_AFTER:
+            s["sent"] = True
+            return "down"
+    else:
+        if s["sent"]:
+            s["back_after"] = now - (s["since"] or now)      # how long it was gone in all
+            s.update(since=None, sent=False)
+            return "up"
+        s["since"] = None
+    return None
+
+
+def _check_services(now):
+    names = {}
+    for g in load_services().get("groups", []):
+        for it in g.get("items", []):
+            if it.get("host") and it.get("port") and it.get("type") not in ("ups", "synology", "pihole"):
+                names.setdefault(f'{it["host"]}:{int(it["port"])}', []).append(it.get("name") or it["host"])
+    res = status().get("results", {})
+    down, up = [], []
+    for key, who in names.items():
+        r = res.get(key)
+        if r is None:
+            continue
+        what = _watch(_nt["svc"], key, not r.get("up"), now, " / ".join(who))
+        if what == "down":
+            down.append(_nt["svc"][key]["label"])
+        elif what == "up":
+            up.append((_nt["svc"][key]["label"], _nt["svc"][key].get("back_after", 0)))
+    for key in list(_nt["svc"]):
+        if key not in names:
+            del _nt["svc"][key]                      # card removed: forget it
+    if len(down) == 1:
+        notify("services", f"🔴 {down[0]} is down", f"Not answering for {_mins(DOWN_AFTER)}.", 4, ["red_circle"])
+    elif down:
+        notify("services", f"🔴 {len(down)} services are down", _names(down), 4, ["red_circle"])
+    if len(up) == 1:
+        notify("services", f"✅ {up[0][0]} is up again", f"It was down for {_mins(up[0][1])}.", 3, ["white_check_mark"])
+    elif up:
+        notify("services", f"✅ {len(up)} services are up again", _names([u[0] for u in up]), 3, ["white_check_mark"])
+
+
+def _check_ups(now):
+    targets = _ups_targets()
+    with _ups_lock:
+        data = {k: dict(v) for k, v in _ups["data"].items()}
+    for key, it in targets.items():
+        if it.get("type") != "ups":
+            continue
+        r = data.get(key)
+        if not r or not r.get("ok"):
+            continue
+        name = it.get("name") or "UPS"
+        s = _nt["ups"].setdefault(key, {"bat": False, "low": False, "start": None, "lowest": None})
+        if r.get("onBattery"):
+            if not s["bat"]:
+                s.update(bat=True, start=now, lowest=r.get("charge"))
+                bits = [f"{r['charge']}%" if r.get("charge") is not None else "",
+                        f"{r['minutes']} min runtime" if r.get("minutes") is not None else ""]
+                notify("ups", "⚡ Power cut: UPS on battery", f"{name}: " + " · ".join(b for b in bits if b),
+                       5, ["zap"], urgent=True)
+            if r.get("charge") is not None:
+                s["lowest"] = min(x for x in (s["lowest"], r["charge"]) if x is not None)
+            low = r.get("battery") in ("low", "depleted") or (r.get("charge") is not None and r["charge"] <= 30)
+            if low and not s["low"]:
+                s["low"] = True
+                notify("ups", "🪫 UPS battery is low",
+                       f"{name}: {r.get('charge', '?')}% left, about {r.get('minutes', '?')} min.", 5, ["warning"], urgent=True)
+        elif s["bat"]:
+            took = _mins(now - (s["start"] or now))
+            lowest = f" · lowest {s['lowest']}%" if s["lowest"] is not None else ""
+            notify("ups", "🔌 Power is back", f"{name} ran on battery for {took}{lowest}.", 3, ["electric_plug"])
+            s.update(bat=False, low=False, start=None, lowest=None)
+
+
+def _check_proxmox(now):
+    cfg = load_config()
+    if not pve_ready(cfg):
+        return
+    with _px_lock:
+        data = _px["data"] if time.time() - _px["at"] < 60 and not _px["error"] else None
+    err = None
+    if data is None:
+        try:
+            data = pve_collect(cfg)
+            with _px_lock:
+                _px.update(at=time.time(), data=data, error=None)
+        except PveError as exc:
+            err = str(exc)
+    what = _watch(_nt["host"], "host", err is not None, now, "Proxmox host")
+    if what == "down":
+        notify("proxmox", "🔴 The Proxmox host is not answering", f"No answer for {_mins(DOWN_AFTER)}.", 5, ["red_circle"], urgent=True)
+    elif what == "up":
+        notify("proxmox", "✅ The Proxmox host answers again", f"Gone for {_mins(_nt['host']['host'].get('back_after', 0))}.", 3, ["white_check_mark"])
+    if err or not data:
+        return
+    stopped, started = [], []
+    seen = set()
+    for g in data.get("guests", []):
+        if not g.get("onboot"):
+            continue                                 # only machines that are meant to run
+        gid = str(g["id"]); seen.add(gid)
+        label = f'{"CT" if g["type"] == "lxc" else "VM"} {g["id"]} {g["name"]}'
+        bad = g.get("status") != "running" and not g.get("lock")
+        what = _watch(_nt["guests"], gid, bad, now, label)
+        if what == "down":
+            stopped.append(label)
+        elif what == "up":
+            started.append(label)
+    for gid in list(_nt["guests"]):
+        if gid not in seen:
+            del _nt["guests"][gid]
+    if len(stopped) == 1:
+        notify("proxmox", f"⏹ {stopped[0]} has stopped", "It starts at boot, but it is not running now.", 4, ["stop_button"])
+    elif stopped:
+        notify("proxmox", f"⏹ {len(stopped)} machines have stopped", _names(stopped), 4, ["stop_button"])
+    if started:
+        notify("proxmox", f"▶️ {started[0]} is running again" if len(started) == 1 else f"▶️ {len(started)} machines are running again",
+               "All good again." if len(started) == 1 else _names(started), 3, ["arrow_forward"])
+
+
+def _check_updates(n, now):
+    st = read_json(NOTIFY_STATE, {})
+    st = st if isinstance(st, dict) else {}
+    changed = False
+    cur = version()
+    if st.get("version") and st["version"] != cur:
+        notify("updates", f"⬆️ Dashboard updated to v{cur}", f"From v{st['version']}.", 2, ["arrow_up"])
+    if st.get("version") != cur:
+        st["version"] = cur; changed = True
+    mins, _, day = _now_local(n, now)
+    if mins >= SUMMARY_AT and st.get("day") != day:
+        st["day"] = day; changed = True
+        lines, sig = [], []
+        cfg = load_config()
+        pend = read_json(PENDING, {})
+        names = {}
+        with _px_lock:
+            for g in (_px["data"] or {}).get("guests", []):
+                names[str(g["id"])] = g["name"]
+        waiting = [(gid, r) for gid, r in pend.items()
+                   if gid in (cfg.get("guests") or {}) and isinstance(r, dict) and r.get("n")]
+        if waiting:
+            sec = sum(int(r.get("s") or 0) for _, r in waiting)
+            lines.append(f"{len(waiting)} machine{'s have' if len(waiting) != 1 else ' has'} updates"
+                         + (f" ({sec} security)" if sec else "") + ": "
+                         + _names([names.get(gid, gid) for gid, _ in waiting]))
+            sig += [f"{gid}" for gid, _ in waiting]
+        with _info_lock:
+            apt = clone_json(_info["apt"]) if _info["apt"] else None
+        if apt and apt.get("n"):
+            lines.append(f"Proxmox host: {apt['n']} updates")
+            sig.append("host")
+        if apt and apt.get("reboot"):
+            lines.append("Proxmox host: restart to use the new kernel")
+            sig.append("kernel")
+        vi = version_info()
+        if vi.get("newer") and not vi.get("autoUpdate"):
+            lines.append(f"Dashboard v{vi['latest']} is ready to install")
+            sig.append("dash" + str(vi["latest"]))
+        sig = ",".join(sorted(sig))
+        if lines and (sig != st.get("sig") or now - st.get("sigAt", 0) > 7 * 86400):
+            notify("updates", "🔄 Updates are waiting", "\n".join(lines), 2, ["arrows_counterclockwise"])
+            st.update(sig=sig, sigAt=int(now))
+        elif not lines:
+            st.pop("sig", None)
+    if changed:
+        with _file_lock:
+            write_json(NOTIFY_STATE, st, 0o600)
+
+
+def _notify_loop():
+    time.sleep(45)                                   # let the first status and UPS readings come in
+    while True:
+        try:
+            n = ntfy_cfg()
+            if n["on"] and n["topic"]:
+                now = time.time()
+                for part in (_check_services, _check_ups, _check_proxmox):
+                    try:
+                        part(now)
+                    except Exception as exc:         # noqa: BLE001 - one broken part must not stop the rest
+                        print(f"notify {part.__name__}: {exc}", file=sys.stderr, flush=True)
+                try:
+                    _check_updates(n, now)
+                except Exception as exc:             # noqa: BLE001
+                    print(f"notify updates: {exc}", file=sys.stderr, flush=True)
+                _flush(n)
+            else:
+                with _nt_lock:
+                    _nt["queue"].clear()
+                for k in ("svc", "ups", "guests", "host"):
+                    _nt[k].clear()
+        except Exception as exc:                     # noqa: BLE001 - never let the loop die
+            print(f"notify loop: {exc}", file=sys.stderr, flush=True)
+        time.sleep(NOTIFY_EVERY)
+
+
+def notify_view():
+    n = ntfy_cfg()
+    with _nt_lock:
+        return {**n, "waiting": len(_nt["queue"]), "error": _nt["error"], "sentAt": _nt["sentAt"],
+                "lastTitle": _nt["lastTitle"], "quietNow": is_quiet(n)}
+
+
+def notify_save(body):
+    """Validates and saves the notification settings from Page settings."""
+    with _file_lock:
+        cfg = load_config()
+        n = ntfy_cfg(cfg)
+        if "server" in body:
+            srv = str(body["server"] or "").strip().rstrip("/") or NTFY_DEFAULT
+            if not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]{1,200}(/[A-Za-z0-9._~\-/]{0,100})?", srv):
+                raise ValueError("The ntfy server must be an address like https://ntfy.sh")
+            n["server"] = srv
+        if body.get("newTopic") or ("on" in body and body["on"] and not n["topic"]):
+            n["topic"] = new_topic()
+        if "topic" in body and body["topic"]:
+            t = str(body["topic"]).strip()
+            if not TOPIC_RE.match(t):
+                raise ValueError("The topic must be 16-64 letters, digits, - or _ (long, so nobody can guess it)")
+            n["topic"] = t
+        if "on" in body:
+            n["on"] = bool(body["on"])
+        if isinstance(body.get("events"), dict):
+            for k in NOTIFY_EVENTS:
+                if k in body["events"]:
+                    n["events"][k] = bool(body["events"][k])
+        if "quiet" in body:
+            n["quiet"] = bool(body["quiet"])
+        for k in ("qFrom", "qTo"):
+            if k in body:
+                if not HM_RE.match(str(body[k])):
+                    raise ValueError("Quiet hours must be times like 22:00")
+                n[k] = str(body[k])
+        if "tz" in body and TZ_RE.match(str(body["tz"] or "")):
+            n["tz"] = str(body["tz"])
+        if "click" in body and ORIGIN_RE.match(str(body["click"] or "")):
+            n["click"] = str(body["click"])
+        cfg["ntfy"] = n
+        write_json(CONFIG, cfg, 0o600)
+    return notify_view()
+
+
+def notify_test():
+    n = ntfy_cfg()
+    if not n["topic"]:
+        raise ValueError("Turn notifications on first")
+    quiet = " (quiet hours now: no sound)" if is_quiet(n) else ""
+    ntfy_send(n, {"title": "👋 Hello from your homelab", "prio": 2 if quiet else 3, "tags": ["wave"],
+                  "body": f"Notifications work.{quiet}"})
+    with _nt_lock:
+        _nt.update(error=None, sentAt=int(time.time()), lastTitle="Test message")
+
+
+
 # ---------------------------------------------------------------- HTTP
 
 # ---------------------------------------------------------------- home-screen app (icons and manifest, built in)
@@ -3245,6 +3636,10 @@ class Handler(SimpleHTTPRequestHandler):
                 if not self._authed():
                     return self._json({"error": "You need to log in"}, 401)
                 return self._json(job_view(int(q.get("since", 0) or 0)))
+            if path == "/api/notify":
+                if not self._authed():
+                    return self._json({"error": "You need to log in"}, 401)
+                return self._json(notify_view())
         except Exception as exc:  # noqa: BLE001
             return self._json({"error": str(exc)}, 500)
         if path in ICONS or path == "/manifest.webmanifest":
@@ -3468,6 +3863,14 @@ class Handler(SimpleHTTPRequestHandler):
                 with open(UPDATE_REQ, "w") as fh:
                     fh.write("manual\n")
                 return self._json({"ok": True})
+            if path == "/api/notify":
+                return self._json({"ok": True, "notify": notify_save(body)})
+            if path == "/api/notify/test":
+                try:
+                    notify_test()
+                except OSError as exc:
+                    return self._json({"error": f"Could not reach {ntfy_cfg()['server']}: {exc}"}, 502)
+                return self._json({"ok": True})
             if path == "/api/settings":
                 with _file_lock:
                     cfg = load_config()
@@ -3601,6 +4004,7 @@ def main():
     threading.Thread(target=_recheck_loop, daemon=True).start()
     threading.Thread(target=_check_loop, daemon=True).start()
     threading.Thread(target=_ups_loop, daemon=True).start()
+    threading.Thread(target=_notify_loop, daemon=True).start()
     server.daemon_threads = True
     print(f"MorphyDK Homelab v{version()} running on http://{args.bind}:{port}", flush=True)
     try:
