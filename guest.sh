@@ -100,9 +100,20 @@ plex_source() {
 }
 plex_free() { plex_sessions; [ "$PX_N" = 0 ] && return 0; echo "@@PLEXBUSY $PX_N"; return 1; }
 
+reboot_needed() {
+  # Ubuntu leaves this file after an update that needs a reboot
+  [ -f /var/run/reboot-required ] && return 0
+  # Debian does not, so compare the running kernel with the newest one installed. Containers use the host's kernel.
+  if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -c -q 2>/dev/null; then return 1; fi
+  grep -qa 'container=' /proc/1/environ 2>/dev/null && return 1
+  run="$(uname -r)"
+  newest="$(ls /boot/vmlinuz-* 2>/dev/null | sed 's|.*/vmlinuz-||' | sort -V | tail -n 1)"
+  [ -n "$newest" ] && [ "$newest" != "$run" ]
+}
+
 case "${SSH_ORIGINAL_COMMAND:-}" in
   hello)
-    echo "homelab-dashboard-update 6 $(hostname)" ;;
+    echo "homelab-dashboard-update 7 $(hostname)" ;;
   check)
     # Read-only: refreshes the package lists and COUNTS waiting updates. Installs nothing.
     exec 9>/run/homelab-dashboard-update.lock
@@ -112,7 +123,7 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     apt-get -s upgrade --with-new-pkgs 2>/dev/null | awk '/^Inst /{n++; if (tolower($0) ~ /security/) s++} END {printf "@@PENDING %d %d\n", n+0, s+0}'
     # Also only a simulation: which packages "apt autoremove" WOULD remove (old kernels, unused libraries)
     apt-get -s autoremove 2>/dev/null | awk '/^Remv /{n++; if (n <= 40) l = l " " $2} END {printf "@@AUTOREMOVE %d%s\n", n+0, l}'
-    [ -f /var/run/reboot-required ] && echo "@@REBOOT"
+    reboot_needed && echo "@@REBOOT"
     exit 0 ;;
   run)
     exec 9>/run/homelab-dashboard-update.lock
@@ -139,7 +150,7 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     fi
     [ $rc -ne 0 ] || { apt-get "$@" upgrade --with-new-pkgs; rc=$?; }
     [ -z "$pin" ] || rm -f "$pin"
-    [ -f /var/run/reboot-required ] && echo "@@REBOOT"
+    reboot_needed && echo "@@REBOOT"
     exit $rc ;;
   autoremove)
     # Only when you press Remove in the dashboard. No --purge, so configuration files are kept.

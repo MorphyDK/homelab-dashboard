@@ -885,7 +885,7 @@
 <dialog id="dlgItem"><form class="dlg" id="itemForm" novalidate>
   <h3 id="itemTitle">New service</h3>
   <p class="lead" id="itemLead">Fill in the address first and the IP and port are filled in for you.</p>
-  <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option><option value="synology">Synology NAS (SNMP)</option></select></div>
+  <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option><option value="synology">Synology NAS (SNMP)</option></select><div class="hint hide" id="typeHint" style="color:var(--warn-t)"></div></div>
   <div class="field"><label for="fName">Name *</label><input id="fName" maxlength="60" placeholder="e.g. Nextcloud"></div>
   <div class="field"><label for="fDesc">Description</label><input id="fDesc" maxlength="120" placeholder="e.g. CT 120 · file sync"></div>
   <div class="field"><label for="fUrl" id="fUrlLbl">Address (opened on click)</label><input id="fUrl" placeholder="https://192.168.1.10:8443"><div class="hint">Leave empty if the card should not be clickable.</div></div>
@@ -2547,7 +2547,8 @@ function openItem(gi, ii){
     editing = {gi, ii}; touched = {};
     const it = ii == null ? {name:"", desc:"", url:"", host:"", port:"", icon:""} : S.cfg.groups[gi].items[ii];
     $("#itemTitle").textContent = ii == null ? "New card" : `Edit ${it.name}`;
-    F("fType").value = ["ups", "synology"].includes(it.type) ? it.type : "svc"; F("fType").disabled = ii != null;
+    F("fType").value = ["ups", "synology"].includes(it.type) ? it.type : "svc"; F("fType").disabled = false;
+    S.typeFrom = ii == null ? null : F("fType").value; $("#typeHint").classList.add("hide");
     F("fPiOn").checked = it.type === "pihole" || it.pihole === true; S.piPwSet = !!it.pwSet;
     F("fAppPw").value = ""; F("fAppPw").placeholder = it.pwSet ? "saved · leave empty to keep it" : "paste the app password";
     $("#piTestRes").textContent = ""; $("#piTestRes").className = "utest";
@@ -2579,7 +2580,23 @@ function setItemType(){
   F("fPort").placeholder = snmp ? "161" : "8443";
   F("fName").placeholder = ups ? "e.g. Eaton 5PX" : syn ? "e.g. Synology NAS" : "e.g. Nextcloud";
 }
-F("fType").addEventListener("change", setItemType);
+F("fType").addEventListener("change", () => {
+  const t = F("fType").value, snmp = t === "ups" || t === "synology", from = S.typeFrom;
+  if (from != null && t !== from){
+    /* an existing card changes type: keep name, address, IP and icon, and pick the right port */
+    const fromSnmp = from === "ups" || from === "synology";
+    if (snmp && !fromSnmp){ F("fPort").value = "161"; F("fComm").value = ""; F("fComm").placeholder = "public"; }
+    if (!snmp && fromSnmp){
+      let p = ""; try { const u = new URL(F("fUrl").value.trim()); p = u.port || (u.protocol === "https:" ? "443" : "80"); } catch {}
+      F("fPort").value = p;
+    }
+    if (snmp && fromSnmp && !F("fComm").value) F("fComm").placeholder = "unchanged";
+    $("#typeHint").textContent = `Changing from ${({svc:"service", ups:"UPS", synology:"Synology"})[from]} to ${({svc:"service", ups:"UPS", synology:"Synology"})[t]}. Name, address, IP and icon are kept.`
+      + (snmp ? " Port 161 is SNMP; check the community and press Test connection." : " Check that the port is the one of the web page or service.");
+  }
+  $("#typeHint").classList.toggle("hide", from == null || t === from);
+  setItemType();
+});
 $("#upsTest").onclick = async () => {
   const res = $("#upsTestRes");
   const syn = F("fType").value === "synology";

@@ -1238,7 +1238,7 @@ def clone_json(obj):
 # ---------------------------------------------------------------- guests (updates over SSH)
 
 KNOWN_DIR = os.path.join(STATE, "known_hosts.d")
-GUEST_SCRIPT_V = 6  # newest version of the update script in guest.sh
+GUEST_SCRIPT_V = 7  # newest version of the update script in guest.sh
 PENDING = os.path.join(STATE, "pending.json")
 CHECK_EVERY = 6 * 3600
 
@@ -2027,8 +2027,12 @@ def release_notes(frm, to):
     if not repo:
         return {"releases": [], "error": "GitHub updates are off"}
     key = f"{repo}|{test}"
+    want = vtuple(to or version())
     with _notes_lock:
-        fresh = _notes["key"] == key and time.time() - _notes["at"] < 3600 and _notes["list"]
+        age = time.time() - _notes["at"]
+        fresh = _notes["key"] == key and age < 3600 and _notes["list"]
+        if fresh and age > 60 and want > max(vtuple(r["tag"]) for r in _notes["list"]):
+            fresh = False                            # a newer release than the cached list knows: ask GitHub again
         rels = list(_notes["list"]) if fresh else None
     if rels is None:
         try:
