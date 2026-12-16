@@ -235,7 +235,7 @@ The script reads the word the dashboard sent and accepts **only these ten**. Any
 | Command | What it does | Changes anything? |
 |---|---|---|
 | `hello` | Replies with the script version and hostname. Used for *Test and save*. | ❌ No |
-| `check` | Runs `apt-get update`, then **simulates** an upgrade (`apt-get -s upgrade`) and **counts** waiting packages and security updates. Also simulates `apt-get -s autoremove` to list packages that are no longer needed, and reports if a reboot is pending. | ❌ Installs and removes nothing |
+| `check` | Runs `apt-get update`, then **simulates** an upgrade (`apt-get -s upgrade`) and **counts** waiting packages and security updates. Also simulates `apt-get -s autoremove` to list packages that are no longer needed, reports if a reboot is pending, and the machine's own uptime (a VM that reboots from inside keeps its Proxmox uptime). | ❌ Installs and removes nothing |
 | `count` | Like `check`, but without `apt-get update`: only **counts** again from the package lists already on the machine. Used every 10 minutes for machines that have updates waiting. | ❌ Installs and removes nothing |
 | `run` | `apt-get update` + `apt-get upgrade --with-new-pkgs` (non-interactive). If Plex is in use on the machine, Plex keeps its version and everything else is updated. | ✅ Installs updates |
 | `autoremove` | `apt-get autoremove` (no `--purge`). Only sent when **you** press the 🧹 *removable* chip and confirm the list of packages. | ✅ Removes unused packages |

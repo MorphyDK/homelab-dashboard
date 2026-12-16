@@ -1114,6 +1114,11 @@ def proxmox():
             g["scriptV"] = int(e.get("v", 1)) if e else None
             g["unreachable"] = bool((e or {}).get("unreachable"))
             g["pending"] = pend.get(str(g["id"])) if e else None
+            pr = g["pending"] or {}
+            if g["type"] == "qemu" and g["status"] == "running" and pr.get("up") is not None and pr.get("at"):
+                own = int(pr["up"] + time.time() - pr["at"])  # the system's own uptime, counted on from the last check
+                if 0 < own < (g.get("uptime") or 0):
+                    g["uptime"] = own
             if "backups" in out:
                 g["backup"] = clone_json(bk["guests"].get(str(g["id"]), {}))
             ra = (e or {}).get("reboot_at")
@@ -1296,7 +1301,7 @@ def clone_json(obj):
 # ---------------------------------------------------------------- guests (updates over SSH)
 
 KNOWN_DIR = os.path.join(STATE, "known_hosts.d")
-GUEST_SCRIPT_V = 9  # newest version of the update script in guest.sh
+GUEST_SCRIPT_V = 10  # newest version of the update script in guest.sh
 PENDING = os.path.join(STATE, "pending.json")
 CHECK_EVERY = 3600          # full check (fresh package lists) every hour
 QUICK_EVERY = 600           # quick recount on machines that have updates waiting (script v8+)
@@ -1552,6 +1557,9 @@ def _check_one(item, quick=False):
     if not m:
         return gid, None
     r = {"n": int(m.group(1)), "s": int(m.group(2)), "reboot": "@@REBOOT" in p.stdout, "at": int(time.time())}
+    u = re.search(r"@@UPTIME (\d+)", p.stdout)
+    if u:  # script v10+: the machine's own uptime (a VM that rebooted from inside keeps its Proxmox uptime)
+        r["up"] = int(u.group(1))
     a = re.search(r"@@AUTOREMOVE (\d+)([^\n]*)", p.stdout)
     if a:  # script v5+: packages "apt autoremove" would remove
         r["ar"] = int(a.group(1))
@@ -1795,6 +1803,9 @@ def _check_loop():
                 cfg_g = load_config().get("guests") or {}
                 waiting = {gid for gid, r in pend.items() if isinstance(r, dict) and (r.get("n") or r.get("reboot"))
                            and int((cfg_g.get(gid) or {}).get("v", 1)) >= 8}
+                with _px_lock:
+                    vms = {str(g["id"]) for g in (_px["data"] or {}).get("guests", []) if g.get("type") == "qemu"}
+                waiting |= {gid for gid in vms if int((cfg_g.get(gid) or {}).get("v", 1)) >= 10}
                 if waiting:
                     check_pending(only=waiting, quick=True)
         except Exception:  # noqa: BLE001

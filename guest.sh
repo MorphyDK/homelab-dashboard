@@ -113,7 +113,7 @@ reboot_needed() {
 
 case "${SSH_ORIGINAL_COMMAND:-}" in
   hello)
-    echo "homelab-dashboard-update 9 $(hostname)" ;;
+    echo "homelab-dashboard-update 10 $(hostname)" ;;
   check)
     # Read-only: refreshes the package lists and COUNTS waiting updates. Installs nothing.
     exec 9>/run/homelab-dashboard-update.lock
@@ -124,6 +124,7 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     # Also only a simulation: which packages "apt autoremove" WOULD remove (old kernels, unused libraries)
     apt-get -s autoremove 2>/dev/null | awk '/^Remv /{n++; if (n <= 40) l = l " " $2} END {printf "@@AUTOREMOVE %d%s\n", n+0, l}'
     reboot_needed && echo "@@REBOOT"
+    echo "@@UPTIME $(cut -d. -f1 /proc/uptime 2>/dev/null)"
     exit 0 ;;
   count)
     # Read-only and quick: counts waiting updates from the package lists already on the machine (no download).
@@ -134,6 +135,7 @@ case "${SSH_ORIGINAL_COMMAND:-}" in
     apt-get -s upgrade --with-new-pkgs 2>/dev/null | awk '/^Inst /{n++; if (tolower($0) ~ /security/) s++} END {printf "@@PENDING %d %d\n", n+0, s+0}'
     apt-get -s autoremove 2>/dev/null | awk '/^Remv /{n++; if (n <= 40) l = l " " $2} END {printf "@@AUTOREMOVE %d%s\n", n+0, l}'
     reboot_needed && echo "@@REBOOT"
+    echo "@@UPTIME $(cut -d. -f1 /proc/uptime 2>/dev/null)"
     exit 0 ;;
   run)
     exec 9>/run/homelab-dashboard-update.lock
