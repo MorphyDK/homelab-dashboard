@@ -914,7 +914,7 @@
     <div class="field"><label>3 · Send a test</label>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button type="button" class="btn sm" id="ntTest">Send test message</button><span class="utest" id="ntTestRes" style="margin:0"></span></div></div>
     <div class="field"><label>Tell me when</label>
-      <label class="switch" style="margin:6px 0"><input type="checkbox" id="ntEvServices"> <span>A service is down for 2 minutes, and when it is back</span></label>
+      <label class="switch" style="margin:6px 0"><input type="checkbox" id="ntEvServices"> <span>A card is down for 2 minutes, and when it is back. A Synology also tells about a failing disk or pool</span></label>
       <label class="switch" style="margin:6px 0"><input type="checkbox" id="ntEvUps"> <span>The power goes (UPS on battery), the battery runs low, the power is back</span></label>
       <label class="switch" style="margin:6px 0"><input type="checkbox" id="ntEvProxmox"> <span>The Proxmox host stops answering, or a machine that starts at boot has stopped</span></label>
       <label class="switch" style="margin:6px 0"><input type="checkbox" id="ntEvUpdates"> <span>Updates are waiting (at most once a day, at 10:00, only when something new is waiting)</span></label></div>
@@ -1154,6 +1154,7 @@ function whoItems(){
     const rows = [];
     for (const it of g.items){
       if (it.type === "ups"){ const k = `${it.host}:${it.port || 161}`; rows.push({kind:"ups", key:k, name:it.name || "UPS", sub:"Power cut, battery low, power back"}); continue; }
+      if (it.type === "synology"){ const k = `${it.host}:${it.port || 161}`; rows.push({kind:"syno", key:k, name:it.name || "Synology", sub:"Not answering, disk or pool problems"}); continue; }
       if (!it.host || !it.port || ["synology", "pihole"].includes(it.type)) continue;
       const k = `${it.host}:${it.port}`; if (seen.has(k)) continue; seen.add(k);
       rows.push({kind:"svc", key:k, name:it.name || it.host, sub:`${it.host}:${it.port}`});
@@ -1195,7 +1196,7 @@ async function openWho(){
   $("#whoErr").classList.remove("show");
   try { S.nt = await api("api/notify"); } catch (err){ toast(err.message, {bad:true}); return; }
   const m = S.nt.mute || {};
-  WHO = {svc:new Set(m.svc || []), guests:new Set(m.guests || []), ups:new Set(m.ups || []), host:!!m.host};
+  WHO = {svc:new Set(m.svc || []), guests:new Set(m.guests || []), ups:new Set(m.ups || []), syno:new Set(m.syno || []), host:!!m.host};
   whoRender(); $("#dlgWho").showModal();
 }
 $("#btnNotify").onclick = () => { $("#btnNotify").classList.remove("pulse"); openWho(); };
@@ -1203,7 +1204,7 @@ $("#whoAll").onclick = () => whoSetAll(false);
 $("#whoNone").onclick = () => whoSetAll(true);
 $("#whoSettings").onclick = () => { $("#dlgWho").close(); openNotify(); };
 $("#whoSave").onclick = async () => {
-  const mute = {svc:[...WHO.svc], guests:[...WHO.guests], ups:[...WHO.ups], host:WHO.host};
+  const mute = {svc:[...WHO.svc], guests:[...WHO.guests], ups:[...WHO.ups], syno:[...WHO.syno], host:WHO.host};
   try { const d = await api("api/notify", {method:"POST", body:{mute}}); S.nt = d.notify; $("#dlgWho").close(); toast("Saved: only the ✓ cards send messages"); }
   catch (err){ const e = $("#whoErr"); e.textContent = err.message; e.classList.add("show"); }
 };

@@ -1947,7 +1947,7 @@ HM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 TZ_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+\-/]{0,60}$")
 ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]{1,260}$")
 MUTE_SVC_RE = re.compile(r"[A-Za-z0-9.\-]{1,253}:\d{1,5}")
-_nt = {"queue": [], "svc": {}, "ups": {}, "guests": {}, "host": {},
+_nt = {"queue": [], "svc": {}, "ups": {}, "guests": {}, "host": {}, "syno": {}, "synona": {},
        "error": None, "sentAt": 0, "lastTitle": ""}
 _nt_lock = threading.Lock()
 
@@ -1967,7 +1967,7 @@ def _mute_clean(m):
     m = m if isinstance(m, dict) else {}
     lst = lambda k, rx: sorted({str(x) for x in (m.get(k) or []) if isinstance(x, (str, int)) and rx.fullmatch(str(x))})[:500]
     return {"svc": lst("svc", MUTE_SVC_RE), "guests": lst("guests", re.compile(r"\d{1,9}")),
-            "ups": lst("ups", MUTE_SVC_RE), "host": bool(m.get("host"))}
+            "ups": lst("ups", MUTE_SVC_RE), "syno": lst("syno", MUTE_SVC_RE), "host": bool(m.get("host"))}
 
 
 def new_topic():
@@ -2154,6 +2154,57 @@ def _check_ups(now):
             s.update(bat=False, low=False, start=None, lowest=None)
 
 
+SYNO_BAD_DISK = ("crashed", "system partition failed")
+SYNO_BAD_POOL = ("degraded", "crashed")
+
+
+def _check_synology(now):
+    """A Synology card: not answering for 2 min, and problems the NAS itself reports (disk, pool, fan, power)."""
+    targets = _ups_targets()
+    with _ups_lock:
+        data = {k: dict(v) for k, v in _ups["data"].items()}
+    muted = set(ntfy_cfg()["mute"]["syno"])
+    live = set()
+    for key, it in targets.items():
+        if it.get("type") != "synology":
+            continue
+        if key in muted:
+            _nt["synona"].pop(key, None); _nt["syno"].pop(key, None)
+            continue
+        live.add(key)
+        name = it.get("name") or "Synology"
+        r = data.get(key)
+        if r is None:
+            continue                                 # not read yet
+        what = _watch(_nt["synona"], key, not r.get("ok"), now, name)
+        if what == "down":
+            notify("services", f"🔴 {name} is not answering", f"No answer for {_mins(DOWN_AFTER)}.", 4, ["red_circle"])
+        elif what == "up":
+            notify("services", f"✅ {name} answers again", f"It was gone for {_mins(_nt['synona'][key].get('back_after', 0))}.", 3, ["white_check_mark"])
+        if not r.get("ok"):
+            continue
+        issues = []
+        if r.get("status") == "failed":
+            issues.append("System status: failed")
+        if r.get("power") == "failed":
+            issues.append("Power supply: failed")
+        if r.get("fans") == "failed":
+            issues.append("Fan: failed")
+        issues += [f'{d.get("name")}: {d.get("status")}' for d in r.get("disks") or [] if d.get("status") in SYNO_BAD_DISK]
+        issues += [f'{p.get("name")}: {p.get("status")}' for p in r.get("pools") or [] if p.get("status") in SYNO_BAD_POOL]
+        s = _nt["syno"].setdefault(key, {"issues": []})
+        new = [x for x in issues if x not in s["issues"]]
+        if new:
+            notify("services", f"⚠️ {name} needs attention", "\n".join(issues), 5, ["warning"], urgent=True)
+        elif s["issues"] and not issues:
+            notify("services", f"✅ {name} is healthy again", "No more disk or pool problems.", 3, ["white_check_mark"])
+        s["issues"] = issues
+    for store in ("syno", "synona"):
+        for key in list(_nt[store]):
+            if key not in live:
+                del _nt[store][key]
+
+
 def _check_proxmox(now):
     cfg = load_config()
     if not pve_ready(cfg):
@@ -2266,14 +2317,19 @@ def _nt_snapshot():
     return {"svc": sorted(k for k, v in _nt["svc"].items() if v.get("sent")),
             "guests": sorted(k for k, v in _nt["guests"].items() if v.get("sent")),
             "host": bool(_nt["host"].get("host", {}).get("sent")),
-            "ups": {k: v["start"] for k, v in _nt["ups"].items() if v.get("bat")}}
+            "ups": {k: v["start"] for k, v in _nt["ups"].items() if v.get("bat")},
+            "synona": sorted(k for k, v in _nt["synona"].items() if v.get("sent")),
+            "syno": {k: v["issues"] for k, v in _nt["syno"].items() if v.get("issues")}}
 
 
 def _nt_restore():
     st = read_json(NOTIFY_STATE, {})
     d = st.get("down") if isinstance(st, dict) and isinstance(st.get("down"), dict) else {}
     now = time.time()
-    for store, keys in (("svc", d.get("svc")), ("guests", d.get("guests"))):
+    for k, issues in (d.get("syno") or {}).items() if isinstance(d.get("syno"), dict) else []:
+        if isinstance(issues, list):
+            _nt["syno"][str(k)] = {"issues": [str(x) for x in issues][:50]}
+    for store, keys in (("svc", d.get("svc")), ("guests", d.get("guests")), ("synona", d.get("synona"))):
         for k in keys if isinstance(keys, list) else []:
             _nt[store][str(k)] = {"since": now - DOWN_AFTER, "sent": True, "label": str(k)}
     if d.get("host"):
@@ -2299,7 +2355,7 @@ def _notify_loop():
             n = ntfy_cfg()
             if n["on"] and n["topic"]:
                 now = time.time()
-                for part in (_check_services, _check_ups, _check_proxmox):
+                for part in (_check_services, _check_ups, _check_synology, _check_proxmox):
                     try:
                         part(now)
                     except Exception as exc:         # noqa: BLE001 - one broken part must not stop the rest
@@ -2316,7 +2372,7 @@ def _notify_loop():
             else:
                 with _nt_lock:
                     _nt["queue"].clear()
-                for k in ("svc", "ups", "guests", "host"):
+                for k in ("svc", "ups", "guests", "host", "syno", "synona"):
                     _nt[k].clear()
         except Exception as exc:                     # noqa: BLE001 - never let the loop die
             print(f"notify loop: {exc}", file=sys.stderr, flush=True)
