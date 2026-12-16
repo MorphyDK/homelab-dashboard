@@ -1310,7 +1310,12 @@ async function wakeUp(it, btn){
     await api("api/wol", {method:"POST", body:{host:it.host}});
     btn.textContent = "Starting…"; btn.classList.add("busy");
     toast(`Wake-up signal sent to ${it.name}. ${it.type === "synology" || NAS_RE.test(it.name) ? "A NAS takes about 2–4 minutes to start." : "It may take a minute or two."}`, {ms:8000});
-    setTimeout(() => { btn.disabled = false; btn.classList.remove("busy"); btn.innerHTML = WOL_LABEL; }, 240000);
+    setTimeout(() => {
+      btn.disabled = false; btn.classList.remove("busy"); btn.innerHTML = WOL_LABEL;
+      const card = btn.closest(".card");
+      if (card && card.classList.contains("down") && btn.isConnected)
+        toast(`${it.name} has not come up after 4 minutes. Is Wake-on-LAN on in the machine, and is the cable in a port that supports it? A 10GbE add-in card usually can't wake a NAS; use a built-in LAN port and its MAC address.`, {bad:true, ms:15000});
+    }, 240000);
   } catch (err){ btn.disabled = false; btn.innerHTML = WOL_LABEL; toast(err.message, {bad:true, ms:9000}); }
 }
 const WOL_LABEL = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></svg>Turn on`;
@@ -1837,7 +1842,8 @@ function applySyn(record){
     if (!r){ badge.className = "ubadge"; badge.textContent = "…"; return; }
     if (!r.ok){
       badge.className = "ubadge bad"; badge.textContent = "NO ANSWER";
-      q(".sy-chips").innerHTML = `<span class="ubadge bad">NO ANSWER</span><span class="pend sec" title="${esc(r.error || "")}">${esc(r.error || "The Synology does not answer")}</span>`;
+      const why = /no answer|refused|timed out|unreachable/i.test(r.error || "") ? "No answer. Is it switched off?" : (r.error || "The NAS does not answer");
+      q(".sy-chips").innerHTML = `<span class="ubadge bad">NO ANSWER</span><span class="pend sec" title="${esc(r.error || "")}">${esc(why)}</span>`;
       q(".sy-vols").innerHTML = ""; return;
     }
     if (r.generic){
@@ -2476,6 +2482,7 @@ async function loadMe(){
   $("#btnAuth").title = S.me.auth ? "Log out" : "Log in";
   $("#btnAuth").classList.toggle("on", S.me.auth);
   renderPx(); footer();
+  if (S.results && S.cards){ applyStatus(S.results, false); applySyn(false); }   /* show or hide the owner-only buttons now */
   if (S.me.auth) checkJob(true);
   ntRefresh();
 }

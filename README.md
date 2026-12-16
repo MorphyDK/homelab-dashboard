@@ -131,13 +131,25 @@ Unlock with Edit, drag cards and whole sections, change a card's type, lock agai
 
 <br>
 
-<img src="docs/themes.png" alt="The four themes: Midnight, Light, Windows 11 and Matrix"><br>
-<sub><b>Themes</b> — Midnight, Light, Windows 11 and Matrix (plus Fire and Christmas), chosen per device in Page settings</sub>
+<img src="docs/header.png" alt="Pi-hole and UPS at the top" width="100%">
+<sub><b>At the top</b> — Pi-hole's numbers and the UPS next to the clock, and the 🔔 Notifications button</sub>
 
 <br><br>
 
-<img src="docs/synology.png" alt="Synology card" width="420"><br>
-<sub><b>The Synology card</b> — health, DSM version, drives, pools and volumes over SNMP</sub>
+<img src="docs/nas.png" alt="NAS cards" width="100%">
+<sub><b>NAS cards</b> — a NAS that is off gets a <b>Turn on</b> button; a Synology shows health, drives and pools; any other NAS (here a QNAP) shows that it answers, uptime and space</sub>
+
+<br><br>
+
+| Notifications | What's new |
+|:---:|:---:|
+| <img src="docs/notifications.png" alt="Choose which cards send notifications"> | <img src="docs/whatsnew.png" alt="What's new after an update"> |
+| A green ✓ sends, a red ✕ stays quiet | The release notes greet you after every update |
+
+<br>
+
+<img src="docs/themes.png" alt="The six themes: Midnight, Light, Windows 11, Matrix, Fire and Christmas" width="100%"><br>
+<sub><b>Six themes</b> — Midnight, Light, Windows 11 · Matrix, Fire and Christmas, chosen per device in Page settings</sub>
 
 </div>
 
