@@ -62,7 +62,7 @@ When each machine was last backed up: green when fresh, red when a backup **fail
 A **🧹 removable** chip when `apt autoremove` would free old kernels or libraries, and a **⟳ Reboot** button after a kernel update (Debian and Ubuntu). Nothing ever reboots on its own.
 
 ### ⏻ Turn your NAS on
-A NAS that is off gets a green **Turn on** button (Wake-on-LAN). The MAC address is found by itself while the NAS is on. Switch WOL on in the NAS once.
+A NAS that is off gets a green **Turn on** button (Wake-on-LAN). The MAC address is found by itself while the NAS is on. Switch WOL on in the NAS once. Services, containers and VMs don't get it: they are not machines you can wake.
 
 ### 🔒 HTTPS in a few clicks
 Optional. Its own certificate, trusted once per device. Plain `http://` keeps working until your device trusts it, so you can't lock yourself out.

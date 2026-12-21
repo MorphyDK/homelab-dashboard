@@ -1297,12 +1297,21 @@ async function wolFind(quiet){
   } catch (err){ hint.textContent = err.message; }
 }
 function wolSection(open){
+  /* The power button is for a NAS (a physical machine). Ordinary service cards don't get the switch,
+     unless it was already switched on for that card. */
   const t = F("fType").value;
-  $("#wolFields").classList.toggle("hide", t === "ups");
-  $("#wolBody").classList.toggle("hide", !F("fWol").checked || t === "ups");
+  const looksNas = NAS_RE.test(`${F("fName").value} ${F("fIcon").value} ${F("fDesc").value}`);
+  const show = t === "synology" || (t === "svc" && (looksNas || S.wolItem?.wol === true));
+  $("#wolFields").classList.toggle("hide", !show);
+  $("#wolBody").classList.toggle("hide", !show || !F("fWol").checked);
   if (open && F("fWol").checked && F("fHost").value.trim()) wolFind(true);
 }
 $("#fWol").addEventListener("change", () => { wolSection(false); if (F("fWol").checked) wolFind(true); });
+["fName", "fIcon", "fDesc"].forEach(id => $("#" + id).addEventListener("input", () => {
+  const was = !$("#wolFields").classList.contains("hide"); wolSection(false);
+  if (!was && !$("#wolFields").classList.contains("hide") && !S.wolTouched){ F("fWol").checked = true; wolSection(false); }   /* a NAS gets it by itself */
+}));
+$("#fWol").addEventListener("change", () => { S.wolTouched = true; });
 $("#macFind").onclick = () => wolFind(false);
 async function wakeUp(it, btn){
   btn.disabled = true; btn.textContent = "Sending…";
