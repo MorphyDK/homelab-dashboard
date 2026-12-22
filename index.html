@@ -665,6 +665,7 @@
   .wolbtn.busy{animation:npill 1.6s ease-in-out infinite}
   .wolbtn.big{height:32px;padding:0 14px;font-size:13px;margin:2px 0 0}
   .sy-wol:empty{display:none}
+  .avail{font-weight:700} .avail.ok{color:var(--ok-t)} .avail.warn{color:var(--warn-t)} .avail.bad{color:var(--bad-t)}
   html.noanim *,html.noanim *::before,html.noanim *::after{animation:none!important;transition:none!important}
   html.noanim .card.anim{opacity:1}
   html.noanim .spin{animation:sp .8s linear infinite!important}
@@ -2054,6 +2055,20 @@ function placePx(px = $("#pxSection")){
 function meter(label, pct, text){
   return `<div class="meter"><div class="row"><span>${label}</span><b>${text}</b></div><div class="track"><i class="${pct > 85 ? "hot" : ""}" style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div></div>`;
 }
+/* Proxmox host availability: "99.98 % · 30 days", measured by the dashboard itself */
+function availLine(a){
+  if (!a) return "";
+  if (a.pct == null) return `<span class="avail" title="The dashboard has started measuring. The first figure shows after an hour.">measuring…</span>`;
+  const p = a.pct, lv = p >= 99.9 ? "ok" : p >= 99 ? "warn" : "bad";
+  const txt = p >= 99.995 ? "100 %" : p >= 99.9 ? `${p.toFixed(2)} %` : `${p.toFixed(1)} %`;
+  const mins = s => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min` : `${Math.max(1, Math.round(s / 60))} min`;
+  const lo = a.lastOutage;
+  const tip = [`Available ${p.toFixed(3)} % of the time over the last ${a.days} day${a.days === 1 ? "" : "s"} (measured since ${new Date(a.since * 1000).toLocaleDateString()}).`,
+    a.outages ? `${a.outages} outage${a.outages === 1 ? "" : "s"}, ${mins(a.down)} in all, the longest ${mins(a.longest)}.` : "No outages.",
+    lo ? `Last: ${new Date(lo.from * 1000).toLocaleString()} for ${mins(lo.to - lo.from)} (${lo.why === "restart" ? "host off or restarting" : "Proxmox did not answer"}).` : ""].filter(Boolean).join("\n");
+  return `<span class="avail ${lv}" title="${esc(tip)}">${txt}</span> · ${a.days}d`;
+}
+
 function renderPx(){
   const px = S.px, sec = $("#pxSection"), grid = $("#pxCards");
   if (!px || !px.configured){
@@ -2104,7 +2119,7 @@ function renderPx(){
       ${stat("CPU", `${cpu.toFixed(1)}%`, `${n.cpus || "?"} threads`, cpu)}
       ${stat("RAM", `${Math.round(memPct)}%`, `${fmtBytes(n.mem_used)} / ${fmtBytes(n.mem_total)}`, memPct)}
       ${stat("Load", esc((n.loadavg || [])[0] ?? "–"), esc((n.loadavg || []).slice(1).join(" · ")), null)}
-      ${stat("Uptime", fmtUp(n.uptime) || "–", `${running} guests running`, null)}
+      ${stat("Uptime", fmtUp(n.uptime) || "–", availLine(px.avail) || `${running} guests running`, null)}
     </div>
     ${hasStore ? `<div class="nstore2">${sts.map(st => {
       const pct = st.used / st.total * 100, lv = stLevel(pct);

@@ -1065,6 +1065,109 @@ def _refresh_ips(cfg, node, guests):
             _px["ips_busy"] = False
 
 
+# ---------------------------------------------------------------- Proxmox host availability (uptime %)
+#
+# Once a minute the dashboard asks Proxmox if it answers. The dashboard runs on the host itself, so while the host is
+# off nothing is recorded at all: a gap is counted as downtime only when the host's own boot time falls inside it
+# (it really was off or rebooting). A gap without a new boot is the dashboard restarting and is left out.
+# Kept per day for 30 days in uptime.json, with the last outages.
+
+UPTIME_FILE = os.path.join(STATE, "uptime.json")
+AVAIL_DAYS = 30
+_av_lock = threading.Lock()
+
+
+def _av_day(ts):
+    return time.strftime("%Y-%m-%d", time.localtime(ts))
+
+
+def _av_add(st, ts_from, ts_to, kind):
+    """Adds the seconds between two times to 'up' or 'down', split over the days they fall on."""
+    t = ts_from
+    while t < ts_to:
+        lt = time.localtime(t)
+        midnight = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + 1, 0, 0, 0, 0, 0, -1))
+        end = min(ts_to, midnight)
+        d = st["days"].setdefault(_av_day(t), [0, 0])
+        d[0 if kind == "up" else 1] += int(end - t)
+        t = end
+
+
+def _av_outage(st, start, end, why):
+    if end - start < 60:
+        return
+    st["outages"].append({"from": int(start), "to": int(end), "why": why})
+    del st["outages"][:-50]
+
+
+def uptime_tick(now=None, ok=None, boot=None):
+    """One sample. ok: Proxmox answered; boot: the host's boot time from Proxmox (None when it did not answer)."""
+    now = now or time.time()
+    with _av_lock:
+        st = read_json(UPTIME_FILE, {})
+        st = st if isinstance(st, dict) and isinstance(st.get("days"), dict) else {"days": {}, "outages": [], "since": int(now)}
+        st.setdefault("outages", []); st.setdefault("since", int(now))
+        last, prev_ok, prev_boot = st.get("last"), st.get("ok", True), st.get("boot")
+        if last and now > last:
+            gap = now - last
+            if gap <= 180:
+                _av_add(st, last, now, "up" if (prev_ok and ok) else "down")
+                if prev_ok and not ok:
+                    st["downFrom"] = last
+            elif boot and prev_boot and boot > prev_boot + 60 and last < boot <= now:
+                _av_add(st, last, boot, "down")                  # the host was off or rebooting
+                _av_add(st, boot, now, "up")
+                _av_outage(st, last, boot, "restart")
+            # any other gap: the dashboard itself was not running; leave it out
+        if ok and not prev_ok and st.get("downFrom"):
+            _av_outage(st, st.pop("downFrom"), now, "no answer")
+        st.update(last=int(now), ok=bool(ok))
+        if boot:
+            st["boot"] = int(boot)
+        cutoff = _av_day(now - AVAIL_DAYS * 86400)
+        st["days"] = {d: v for d, v in st["days"].items() if d > cutoff}
+        st["outages"] = [o for o in st["outages"] if o["to"] > now - AVAIL_DAYS * 86400]
+        write_json(UPTIME_FILE, st, 0o600)
+        return st
+
+
+def uptime_view():
+    st = read_json(UPTIME_FILE, {})
+    if not isinstance(st, dict) or not st.get("days"):
+        return None
+    up = sum(v[0] for v in st["days"].values()); down = sum(v[1] for v in st["days"].values())
+    if up + down < 3600:                                  # less than an hour measured: too early to say
+        return {"pct": None, "since": st.get("since")}
+    outs = st.get("outages") or []
+    return {"pct": round(up / (up + down) * 100, 3), "days": min(AVAIL_DAYS, max(1, round((time.time() - st.get("since", time.time())) / 86400))),
+            "since": st.get("since"), "down": down, "outages": len(outs),
+            "longest": max((o["to"] - o["from"] for o in outs), default=0), "lastOutage": outs[-1] if outs else None}
+
+
+def _uptime_loop():
+    time.sleep(30)
+    while True:
+        try:
+            cfg = load_config()
+            if pve_ready(cfg):
+                with _px_lock:
+                    data = _px["data"] if time.time() - _px["at"] < 90 and not _px["error"] else None
+                ok, boot = True, None
+                if data is None:
+                    try:
+                        data = pve_collect(cfg)
+                        with _px_lock:
+                            _px.update(at=time.time(), data=data, error=None)
+                    except PveError:
+                        ok = False
+                if ok and data and data.get("node", {}).get("uptime"):
+                    boot = time.time() - int(data["node"]["uptime"])
+                uptime_tick(ok=ok, boot=boot)
+        except Exception as exc:  # noqa: BLE001 - never let this loop die
+            print(f"uptime: {exc}", file=sys.stderr, flush=True)
+        time.sleep(60)
+
+
 def proxmox():
     cfg = load_config()
     if not pve_ready(cfg):
@@ -1104,6 +1207,9 @@ def proxmox():
         bk = _bk["data"]
         if bk and bk["runs"]:
             out["backups"] = {"at": bk["at"], "runs": bk["runs"], "since": bk["since"], "error": _bk.get("err")}
+    av = uptime_view()
+    if av:
+        out["avail"] = av
     if data:
         out.update(clone_json(data))
         enrolled = cfg.get("guests") or {}
@@ -4433,6 +4539,7 @@ def main():
     threading.Thread(target=_check_loop, daemon=True).start()
     threading.Thread(target=_ups_loop, daemon=True).start()
     threading.Thread(target=_notify_loop, daemon=True).start()
+    threading.Thread(target=_uptime_loop, daemon=True).start()
     server.daemon_threads = True
     print(f"MorphyDK Homelab v{version()} running on http://{args.bind}:{port}", flush=True)
     try:

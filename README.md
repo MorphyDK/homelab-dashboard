@@ -76,8 +76,8 @@ Updates itself from GitHub at night, with automatic rollback. A glowing **New ve
 ### 💾 Storage and disk health
 Every Proxmox storage with a fill bar (amber at 85 %, red at 95 %) and a disk chip (*✓ 3 disks healthy*) that turns red if a disk's SMART health fails.
 
-### 🟧 Proxmox host updates
-How many updates wait for the **host itself**, and when a new kernel needs a **reboot**. Read-only: the host is never touched.
+### 🟧 Proxmox host: updates and uptime
+How many updates wait for the **host itself**, when a new kernel needs a **reboot**, and how available it has been over 30 days (*99.96 %*, hover for the outages). Read-only: the host is never touched.
 
 ### 🗄 NAS over SNMP
 **Synology:** health, DSM version, temperature, every drive, pools and volumes; a crashed disk or degraded pool turns it red. **QNAP, TrueNAS, Unraid, ASUSTOR …:** online, uptime and space per volume.
