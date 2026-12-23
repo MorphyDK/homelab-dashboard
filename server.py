@@ -13,6 +13,7 @@ is locked to one small update script.
 """
 import argparse
 import base64
+import binascii
 import hashlib
 import hmac
 import http.client
@@ -34,6 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -4693,6 +4695,202 @@ def _tls_loop():
                 TLS["error"] = f"Renewal failed: {exc}"
 
 
+# ---------------------------------------------------------------- backup of the dashboard itself (one locked file)
+#
+# Everything that makes this dashboard yours: cards, settings, password, 2FA, the tokens for Proxmox, PBS and
+# Pi-hole, the SSH key and the certificate. So the file is always locked with a password the owner picks:
+# scrypt makes the keys, AES-256 (the openssl tool) locks it, and an HMAC over the whole file means that a wrong
+# password or a changed byte is noticed before anything is read, let alone restored.
+#   * Only the names below are ever written, whatever a file claims to contain.
+#   * Everything is checked first. What was there before is kept, so a restore can be undone.
+#   * Not in it: the program (comes from GitHub), the port and which repository to update from.
+
+BKF_MAGIC = b"HOMELAB-DASHBOARD-BACKUP-1\n"
+BKF_FILES = ("config.json", "services.json", "id_ed25519", "id_ed25519.pub", "macs.json", "uptime.json", "ups_events.json",
+             "tls/ca.crt", "tls/ca.key", "tls/server.crt", "tls/server.key", "tls/server.json")
+BKF_OPEN = ("services.json", "id_ed25519.pub", "ups_events.json")          # not secret: readable like before
+BKF_UNDO = os.path.join(STATE, "before-restore.json")
+BKF_MAX = 6 * 1024 * 1024
+
+
+def _bkf_names():
+    try:
+        hosts = [f"known_hosts.d/{f}" for f in sorted(os.listdir(KNOWN_DIR)) if re.fullmatch(r"[0-9]{1,9}", f)]
+    except OSError:
+        hosts = []
+    return [*BKF_FILES, *hosts]
+
+
+def _bkf_name_ok(name):
+    return name in BKF_FILES or bool(re.fullmatch(r"known_hosts\.d/[0-9]{1,9}", name))
+
+
+def _bkf_write(name, data):
+    """One whole file, swapped in at once."""
+    path = os.path.join(STATE, name)
+    folder = os.path.dirname(path)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=folder)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            os.fchmod(fh.fileno(), 0o644 if name in BKF_OPEN else 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _bkf_key_ok(data):
+    return data.startswith(b"-----BEGIN OPENSSH PRIVATE KEY-----")
+
+
+def bkf_collect():
+    files = {}
+    with _file_lock:
+        for name in _bkf_names():
+            try:
+                with open(os.path.join(STATE, name), "rb") as fh:
+                    files[name] = base64.b64encode(fh.read(2 * 1024 * 1024)).decode()
+            except OSError:
+                pass
+    if not _bkf_key_ok(base64.b64decode(files.get("id_ed25519", ""))) or "id_ed25519.pub" not in files:
+        files.pop("id_ed25519", None)                            # half or empty key: worth nothing, and must not spoil the rest
+        files.pop("id_ed25519.pub", None)
+    return {"made": int(time.time()), "version": version(), "ips": tls_names()[0], "files": files}
+
+
+def _bkf_openssl(data, key, unlock=False):
+    try:
+        r = subprocess.run(["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "10000", "-md", "sha256", "-pass", "env:HD_BKF",
+                            *(["-d"] if unlock else ["-salt"])], input=data, capture_output=True, timeout=60,
+                           env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HD_BKF": key.hex()})
+    except FileNotFoundError:
+        raise ValueError("The tool 'openssl' is missing in the dashboard container. Run there: apt install -y openssl") from None
+    if r.returncode != 0:
+        raise ValueError("The backup could not be " + ("opened" if unlock else "locked"))
+    return r.stdout
+
+
+def _bkf_keys(pw, salt):
+    k = hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 15, r=8, p=1, maxmem=64 * 1024 * 1024, dklen=64)
+    return k[:32], k[32:]
+
+
+def bkf_lock(payload, pw):
+    salt = secrets.token_bytes(16)
+    ek, mk = _bkf_keys(pw, salt)
+    body = BKF_MAGIC + salt + _bkf_openssl(zlib.compress(json.dumps(payload).encode(), 9), ek)
+    return body + hmac.new(mk, body, "sha256").digest()
+
+
+def bkf_unlock(blob, pw):
+    if not blob.startswith(BKF_MAGIC) or len(blob) < len(BKF_MAGIC) + 16 + 32 + 32:
+        raise ValueError("That is not a backup from this dashboard")
+    body, tag = blob[:-32], blob[-32:]
+    salt = body[len(BKF_MAGIC):len(BKF_MAGIC) + 16]
+    ek, mk = _bkf_keys(pw, salt)
+    if not hmac.compare_digest(hmac.new(mk, body, "sha256").digest(), tag):
+        raise ValueError("Wrong backup password, or the file is damaged")
+    d = zlib.decompressobj()
+    raw = d.decompress(_bkf_openssl(body[len(BKF_MAGIC) + 16:], ek, unlock=True), 4 * BKF_MAX)
+    if d.unconsumed_tail:
+        raise ValueError("The backup is too large")
+    return json.loads(raw)
+
+
+def bkf_check(p):
+    """Reads and checks every part of a backup without changing anything. Returns {name: bytes}, config, services."""
+    if not isinstance(p, dict) or not isinstance(p.get("files"), dict):
+        raise ValueError("The backup is not complete")
+    if vtuple(p.get("version")) > vtuple(version()):
+        raise ValueError(f"The backup is from a newer dashboard (v{p.get('version')}). Update this one first")
+    try:
+        files = {n: base64.b64decode(v, validate=True) for n, v in p["files"].items() if _bkf_name_ok(n)}
+        cfg = json.loads(files["config.json"])
+        svc = json.loads(files["services.json"])
+        for n in ("macs.json", "uptime.json", "ups_events.json"):
+            if n in files and not isinstance(json.loads(files[n]), dict):
+                del files[n]
+    except (KeyError, ValueError, TypeError):
+        raise ValueError("The backup is not complete") from None
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("guests") or {}, dict):
+        raise ValueError("The backup is not complete")
+    if ("id_ed25519" in files) != ("id_ed25519.pub" in files) or (
+            "id_ed25519" in files and not _bkf_key_ok(files["id_ed25519"])):
+        raise ValueError("The SSH key in the backup is damaged")
+    svc.pop("_recovered", None)
+    return files, cfg, validate_services(svc)
+
+
+def bkf_info(p):
+    _, cfg, svc = bkf_check(p)
+    now_ips = tls_names()[0]
+    return {"made": p.get("made"), "version": p.get("version"), "title": svc["title"],
+            "cards": sum(len(g["items"]) for g in svc["groups"]), "groups": len(svc["groups"]),
+            "guests": len(cfg.get("guests") or {}), "twofa": tf_on(cfg), "https": tls_state(cfg) == "on",
+            "proxmox": pve_ready(cfg), "ip": (p.get("ips") or [""])[0],
+            "ipOther": bool(p.get("ips") and now_ips and not set(p["ips"]) & set(now_ips) and cfg.get("guests"))}
+
+
+def bkf_restore(p, keep_undo=True):
+    files, cfg, svc = bkf_check(p)
+    with _job_lock:
+        if _job["running"]:
+            raise ValueError("Updates are running. Try again when they are done")
+    before = bkf_collect()
+    cur = load_config()
+    for k in ("port", "https_port", "github_repo"):            # belongs to this container, not to the backup
+        cfg.pop(k, None)
+        if k in cur:
+            cfg[k] = cur[k]
+    if not cfg.get("password_hash"):
+        cfg["password_hash"] = cur.get("password_hash")
+    cfg["session_secret"] = secrets.token_hex(32)               # every device logs in again
+    (cfg.get("totp") or {}).pop("dev", None)
+    files["config.json"] = json.dumps(cfg, ensure_ascii=False, indent=2).encode()
+    files["services.json"] = json.dumps(svc, ensure_ascii=False, indent=2).encode()
+    if "uptime.json" in files:                                   # the time since the backup was not measured: neither up nor down
+        up = json.loads(files["uptime.json"])
+        for k in ("last", "ok", "downFrom", "boot"):
+            up.pop(k, None)
+        files["uptime.json"] = json.dumps(up).encode()
+    if keep_undo:
+        write_json(BKF_UNDO, before, 0o600)
+    with _file_lock:
+        done = []
+        try:
+            for n, data in files.items():
+                done.append(n)
+                _bkf_write(n, data)
+        except OSError as exc:
+            for n in done:
+                if n in before["files"]:
+                    try:
+                        _bkf_write(n, base64.b64decode(before["files"][n]))
+                    except OSError:
+                        pass
+            raise ValueError(f"Could not write the files ({exc.strerror or exc}). Nothing was changed") from None
+
+
+def bkf_undo_at():
+    try:
+        return int(os.path.getmtime(BKF_UNDO))
+    except OSError:
+        return None
+
+
+def restart_self():
+    """Starts the program again in the same process, so nothing from before the restore lives on in memory."""
+    def go():
+        time.sleep(1)                                            # let the answer reach the browser first
+        os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
+    threading.Thread(target=go, daemon=True).start()
+
+
 class _Server(ThreadingHTTPServer):
     request_queue_size = 128                  # a page opens many connections at once; the default of 5 makes some wait
 
@@ -4800,6 +4998,24 @@ class Handler(SimpleHTTPRequestHandler):
         jar = http.cookies.SimpleCookie(self.headers.get("Cookie", ""))
         return DEVICE in jar and tf_device_ok(cfg, jar[DEVICE].value)
 
+    def _prove(self, body, ip):
+        """For the most sensitive things: being logged in is not enough. Password, and a code when 2FA is on."""
+        cfg = load_config()
+        if not login_attempt(ip):
+            self._json({"error": "Too many attempts. Wait a minute."}, 429)
+            return False
+        if not check_password(str(body.get("password") or ""), cfg.get("password_hash")):
+            time.sleep(0.8)
+            self._json({"error": "Wrong dashboard password"}, 403)
+            return False
+        if tf_on(cfg):
+            how = tf_try(body.get("code"), ip)
+            if not how or how == "blocked":
+                self._json({"error": "Too many wrong codes. Wait 15 minutes" if how else "Wrong code. Each code works only once, so wait for the next one"}, 429 if how else 403)
+                return False
+        login_ok(ip)
+        return True
+
     def _authed(self):
         cfg = load_config()
         if not cfg.get("password_hash"):
@@ -4879,6 +5095,10 @@ class Handler(SimpleHTTPRequestHandler):
                 if not self._authed():
                     return self._json({"error": "You need to log in"}, 401)
                 return self._json(job_view(int(q.get("since", 0) or 0)))
+            if path == "/api/backup":
+                if not self._authed():
+                    return self._json({"error": "You need to log in"}, 401)
+                return self._json({"last": cfg.get("backup_at"), "undo": bkf_undo_at(), "twofa": tf_on(cfg)})
             if path == "/api/2fa":
                 if not self._authed():
                     return self._json({"error": "You need to log in"}, 401)
@@ -5037,7 +5257,39 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": True}, cookie=f"{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{self._cookie_flags()}")
             if not self._guard():
                 return
-            body = self._body()
+            body = self._body(BKF_MAX * 2 if path == "/api/backup" else MAX_BODY)
+            if path == "/api/backup":
+                act = body.get("action")
+                bpw = str(body.get("backupPassword") or "")
+                if act in ("look", "restore"):
+                    try:
+                        data = bkf_unlock(base64.b64decode(str(body.get("data") or ""), validate=True), bpw)
+                    except (binascii.Error, zlib.error, UnicodeDecodeError):
+                        raise ValueError("That is not a backup from this dashboard") from None
+                    if act == "look":
+                        return self._json({"ok": True, **bkf_info(data)})
+                    bkf_check(data)
+                if act == "make" and len(bpw) < 10:
+                    return self._json({"error": "The backup password must be at least 10 characters"}, 400)
+                if act not in ("make", "restore", "undo"):
+                    return self._json({"error": "Unknown action"}, 400)
+                if not self._prove(body, ip):
+                    return
+                if act == "make":
+                    blob = bkf_lock(bkf_collect(), bpw)
+                    bkf_check(bkf_unlock(blob, bpw))             # never hand out a file that can't be restored
+                    with _file_lock:
+                        cfg = load_config(); cfg["backup_at"] = int(time.time()); write_json(CONFIG, cfg, 0o600)
+                    return self._json({"ok": True, "name": time.strftime("homelab-dashboard-%Y-%m-%d.backup"), "data": base64.b64encode(blob).decode()})
+                if act == "undo":
+                    data = read_json(BKF_UNDO, None)
+                    if not data:
+                        return self._json({"error": "There is no restore to undo"}, 400)
+                bkf_restore(data, keep_undo=act == "restore")
+                if act == "undo":
+                    os.remove(BKF_UNDO)
+                restart_self()
+                return self._json({"ok": True}, cookie=self._session_cookie(load_config()))
             if path == "/api/tls":
                 action = body.get("action")
                 with _file_lock:

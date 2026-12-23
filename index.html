@@ -1003,6 +1003,9 @@
   <div class="field"><label>Two-factor login (2FA)</label>
     <div class="tlsrow"><span id="sTfState" class="tlsst">…</span><button type="button" class="btn sm" id="sTfBtn">Set up…</button></div>
     <div class="hint">Asks for a code from your phone as well as the password, so a stolen password is not enough.</div></div>
+  <div class="field"><label>Backup of the dashboard</label>
+    <div class="tlsrow"><span id="sBkState" class="tlsst">…</span><button type="button" class="btn sm" id="sBkSave">Save…</button><button type="button" class="btn sm" id="sBkRest">Restore…</button></div>
+    <div class="hint">One locked file with all your cards, settings, keys and passwords. Keep it somewhere else, for example on your NAS.</div></div>
   <div class="field"><label>Phone notifications</label>
     <div class="tlsrow"><span id="sNtState" class="tlsst">…</span><button type="button" class="btn sm" id="sNtBtn">Set up…</button></div>
     <div class="hint">A message on your phone when something goes down, the power goes or updates are waiting.</div></div>
@@ -1025,6 +1028,14 @@
   <div id="tfBody"></div>
   <div class="formerr" id="tfErr"></div>
   <div class="btns" id="tfBtns"></div>
+</form></dialog>
+
+<!-- backup of the dashboard -->
+<dialog id="dlgBk"><form class="dlg" id="bkForm" novalidate>
+  <h3>💾 Backup of the dashboard</h3>
+  <div id="bkBody"></div>
+  <div class="formerr" id="bkErr"></div>
+  <div class="btns" id="bkBtns"></div>
 </form></dialog>
 
 <!-- phone notifications -->
@@ -1262,6 +1273,74 @@ function tfManage(t){
     async () => { await tfPost({action:"logoutall"}); tfShow(`<p class="lead" style="color:var(--up)"><b>✓ Done.</b> All other devices are logged out and must use a code again.</p>`, [["Back", false, () => tfManage(t)], ["Close", true, tfClose]]); });
 }
 $("#sTfBtn").onclick = openTf;
+/* ================================================================ backup of the dashboard: one locked file */
+async function bkStateLine(){
+  const el = $("#sBkState"); el.className = "tlsst"; el.textContent = "…";
+  try { const b = S.bk = await api("api/backup"), days = b.last ? (Date.now() / 1000 - b.last) / 86400 : null;
+    el.textContent = b.last ? `Saved ${ago(b.last * 1000)}` : "Never saved"; el.classList.toggle("on", days != null && days < 60); } catch { el.textContent = "Unknown"; }
+}
+const bkErr = m => { const e = $("#bkErr"); e.textContent = m || ""; e.classList.toggle("show", !!m); };
+let bkNext = null, bkBusy = false;
+function bkShow(html, buttons, next){
+  bkErr(""); $("#bkBody").innerHTML = html; bkNext = next || null; const box = $("#bkBtns"); box.innerHTML = "";
+  for (const [text, cls, fn] of buttons){ const b = document.createElement("button"); b.className = `btn sm ${cls}`; b.textContent = text; b.type = fn === "submit" ? "submit" : "button"; if (fn !== "submit") b.onclick = fn; box.appendChild(b); }
+  $("#bkBody").querySelector("input")?.focus();
+}
+const bkClose = () => { if (bkBusy) return; $("#dlgBk").close(); $("#bkBody").innerHTML = ""; bkStateLine(); };
+$("#dlgBk").addEventListener("cancel", e => { if (bkBusy) e.preventDefault(); });
+$("#bkForm").onsubmit = async e => { e.preventDefault(); if (!bkNext || bkBusy) return; const b = $("#bkBtns [type=submit]"), was = b?.textContent;
+  bkBusy = true; if (b){ b.disabled = true; b.textContent = "Working…"; } bkErr("");
+  try { await bkNext(); } catch (x){ bkErr(x.message); } bkBusy = false; if (b?.isConnected){ b.disabled = false; b.textContent = was; } };
+const bkProof = () => `<div class="field"><label for="bkPw">Your dashboard password</label><input id="bkPw" type="password" autocomplete="current-password"></div>`
+  + (S.bk?.twofa ? `<div class="field"><label for="bkC">Code from your app (or a backup code)</label><input id="bkC" class="tfcode" autocomplete="one-time-code" maxlength="14" spellcheck="false" autocapitalize="off"></div>` : "");
+const bkProofBody = () => ({password:$("#bkPw").value, code:$("#bkC")?.value});
+const bkPost = body => api("api/backup", {method:"POST", body});
+async function bkOpen(fn){ try { S.bk = await api("api/backup"); } catch (x){ return toast(x.message, {bad:true}); } fn(); if (!$("#dlgBk").open) $("#dlgBk").showModal(); }
+function bkMakePw(){ const abc = "abcdefghjkmnpqrstuvwxyz23456789", out = []; while (out.length < 20){ const [n] = crypto.getRandomValues(new Uint8Array(1)); if (n < 248) out.push(abc[n % 31]); } return out.join("").replace(/(.{5})(?=.)/g, "$1-"); }
+function bkSave(){
+  bkShow(`<p class="lead">The file holds the keys to your whole homelab, so it is locked with a <b>backup password</b>. Without it, nobody can open the file. Not even you.</p>
+    <div class="field"><label for="bkNew">Backup password (at least 10 characters)</label><div style="display:flex;gap:8px"><input id="bkNew" autocomplete="off" spellcheck="false" autocapitalize="off" style="font-family:var(--mono)"><button type="button" class="btn sm" id="bkGen" style="height:42px">Make one</button></div>
+      <div class="hint">Save it in your password app now, not together with the file.</div></div>${bkProof()}`,
+    [["Cancel", "", bkClose], ["Save the file", "primary", "submit"]], async () => {
+      const pw = $("#bkNew").value; if (pw.length < 10) throw new Error("The backup password must be at least 10 characters");
+      const d = await bkPost({action:"make", backupPassword:pw, ...bkProofBody()});
+      const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(d.data), c => c.charCodeAt(0))], {type:"application/octet-stream"}));
+      const a = Object.assign(document.createElement("a"), {href:url, download:d.name}); a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      bkShow(`<p class="lead" style="color:var(--up)"><b>✓ Saved as ${esc(d.name)}</b></p><p class="lead">It is in your downloads. Move it somewhere outside your Proxmox host, for example to your NAS.</p>
+        <div class="note">Backup password:<br><code style="user-select:all;font-size:15px">${esc(pw)}</code><br>Have you saved it? It is not kept anywhere here.</div>`, [["I have saved it", "primary", bkClose]]);
+    });
+  $("#bkGen").onclick = () => { $("#bkNew").value = bkMakePw(); $("#bkNew").select(); };
+}
+function bkRestore(){
+  const undo = S.bk?.undo;
+  bkShow(`<p class="lead">Puts back everything from a backup file. You see what is in it before anything changes.</p>
+    <div class="field"><label for="bkFile">Backup file</label><input id="bkFile" type="file"></div>
+    <div class="field"><label for="bkOld">Backup password</label><input id="bkOld" type="password" autocomplete="off"></div>
+    ${undo ? `<button type="button" class="tflink" id="bkUndo">Undo the restore from ${esc(fmtWhen(undo))}…</button>` : ""}`,
+    [["Cancel", "", bkClose], ["Open it", "primary", "submit"]], async () => {
+      const f = $("#bkFile").files[0], pw = $("#bkOld").value; if (!f) throw new Error("Choose the backup file"); if (f.size > 6e6) throw new Error("That is not a backup from this dashboard");
+      const u8 = new Uint8Array(await f.arrayBuffer()); let bin = ""; for (let i = 0; i < u8.length; i += 32768) bin += String.fromCharCode(...u8.subarray(i, i + 32768));
+      const data = btoa(bin); bkConfirm(await bkPost({action:"look", data, backupPassword:pw}), data, pw);
+    });
+  if (undo) $("#bkUndo").onclick = () => bkShow(`<p class="lead">Goes back to how everything was just before the restore ${esc(fmtWhen(undo))}. What you changed since then is lost.</p>${bkProof()}`,
+    [["Back", "", bkRestore], ["Undo the restore", "danger", "submit"]], async () => { await bkPost({action:"undo", ...bkProofBody()}); bkWait(); });
+}
+function bkConfirm(d, data, pw){
+  const n = (x, w) => `${x} ${w}${x === 1 ? "" : "s"}`;
+  bkShow(`<div class="note" style="margin-bottom:14px"><b>${esc(d.title)}</b><br>Saved ${esc(new Date(d.made * 1000).toLocaleString("en-GB", {day:"numeric", month:"long", year:"numeric", hour:"2-digit", minute:"2-digit"}))} · v${esc(d.version)}<br>
+      ${n(d.cards, "card")} in ${n(d.groups, "group")} · ${n(d.guests, "machine")} set up for updates${d.proxmox ? " · Proxmox connected" : ""}${d.twofa ? " · 2FA on" : ""}${d.https ? " · HTTPS on" : ""}</div>
+    ${d.ipOther ? `<div class="note" style="margin-bottom:14px;border-color:rgba(251,191,36,.45);background:rgba(251,191,36,.08)"><b>Another IP address.</b> The backup is from ${esc(d.ip)}. Your machines only let the dashboard in from there, so give this container that address, or set up updates on each machine again. Everything else works.</div>` : ""}
+    <p class="lead">It replaces what you have here now. Afterwards you log in with the <b>password from the backup</b>${d.twofa ? " and a code from the app" : ""}. You can undo it.</p>${bkProof()}`,
+    [["Cancel", "", bkClose], ["Restore", "danger", "submit"]], async () => { await bkPost({action:"restore", data, backupPassword:pw, ...bkProofBody()}); bkWait(); });
+}
+async function bkWait(){
+  bkShow(`<p class="lead"><b>✓ Done.</b> The dashboard is starting again…</p>`, []); bkBusy = true;
+  await new Promise(f => setTimeout(f, 3000));
+  for (let i = 0; i < 40; i++){ try { await fetch("api/version", {cache:"no-store"}); break; } catch { await new Promise(f => setTimeout(f, 1000)); } }
+  location.reload();
+}
+$("#sBkSave").onclick = () => bkOpen(bkSave);
+$("#sBkRest").onclick = () => bkOpen(bkRestore);
 async function ntStateLine(){
   const el = $("#sNtState"); el.className = "tlsst"; el.textContent = "…";
   try {
@@ -3113,7 +3192,7 @@ $("#ebSettings").onclick = () => {
   renderThemePicker();
   F("sAuto").checked = !!S.ver?.autoUpdate; F("sAuto").disabled = !S.ver?.repo;
   $("#setErr").classList.remove("show"); $("#dlgSettings").showModal();
-  tlsStateLine(); tfStateLine(); ntStateLine();
+  tlsStateLine(); tfStateLine(); bkStateLine(); ntStateLine();
 };
 $("#sTlsBtn").onclick = () => openTls();
 $("#setForm").onsubmit = async e => {

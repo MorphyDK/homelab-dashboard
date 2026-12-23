@@ -65,7 +65,7 @@ A **🧹 removable** chip when `apt autoremove` would free old kernels or librar
 A NAS that is off gets a green **Turn on** button (Wake-on-LAN). The MAC address is found by itself while the NAS is on. Switch WOL on in the NAS once. Services, containers and VMs don't get it: they are not machines you can wake.
 
 ### 🔒 HTTPS and two-factor login
-Optional. Its own certificate, trusted once per device. You can't lock yourself out. Add **two-factor login** (2FA) with an app on your phone and backup codes.
+Optional. Its own certificate, trusted once per device. You can't lock yourself out. Add **two-factor login** (2FA) with an app on your phone and backup codes. Save the whole dashboard as **one locked backup file**.
 
 ### 🚀 Self-updating, with what's new
 Updates itself from GitHub at night, with automatic rollback. A glowing **New version** button shows the release notes, and after an update you are greeted with them.
@@ -587,6 +587,7 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 | **Viewing** | Open on your LAN by default (read-only: status and numbers). Turn on **Page settings → Require login to view the page** and visitors only see a login box. |
 | **Editing, updates, reboots** | Login required. Password hashed with PBKDF2. HttpOnly session cookie with `SameSite=Strict`, a required CSRF header on every change, and max 5 login attempts per minute. |
 | **Two-factor login** | Optional, off by default. Standard 6-digit codes (TOTP); each code works once. 10 single-use backup codes, stored only as hashes. After 10 wrong codes in 15 minutes no codes are accepted, and you get a message on your phone if notifications are on. The QR code is drawn by the dashboard itself, so the secret is never sent to another website. |
+| **Backup file** | Holds every key, so it is always locked: AES-256, keys made from your backup password with scrypt, and a check (HMAC) that refuses a wrong password or a changed file before anything is touched. Saving and restoring ask for the dashboard password again, and a code when 2FA is on. |
 | **Reaching guests** | Only guests **you** set up. The key is locked to one script (`command=`), one source IP (`from=`) and no extras (`restrict`). |
 | **What runs on guests** | 9 fixed commands. No shell, no arbitrary commands, no file transfer. |
 | **Code on guests** | Script updates come only from GitHub at an exact release tag, never from the dashboard. |
@@ -665,6 +666,20 @@ From now on you log in with password and code. **Remember this device for 30 day
 - **Lost the phone:** log in with a backup code.
 - **Lost both:** in the dashboard container, run `bash /opt/homelab-dashboard/setup.sh` and choose **6**. This can't be done from the web page.
 - **The code is always wrong:** the clocks differ. Check the time on the phone and on the Proxmox host.
+</details>
+
+<details>
+<summary><b>How do I back up the dashboard, or move it to a new container?</b></summary>
+<br>
+
+**Save:** Log in → **Edit → Page settings → Backup of the dashboard → Save…** Choose a backup password (or press **Make one**), and you get one file. Keep the file outside your Proxmox host, for example on your NAS, and the password in your password app. **Without the password, nobody can open the file.**
+
+**Restore:** Same place → **Restore…** Choose the file and type its password. You see what is in it before anything changes. Afterwards, log in with the password from the backup. **Undo the restore** is in the same window.
+
+**New container:** install the dashboard as usual, log in, and restore. Give the container the **same IP address** as the old one: your machines only let the dashboard in from there.
+
+- **In the file:** cards, settings, passwords and 2FA, the keys for Proxmox, PBS, Pi-hole and your machines, notifications, the HTTPS certificate and the uptime history.
+- **Not in the file:** the theme (each device has its own) and the program itself.
 </details>
 
 <details>
