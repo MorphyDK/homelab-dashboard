@@ -459,7 +459,8 @@
   .nst2.warn .stbar i{background:linear-gradient(90deg,#d97706,#fbbf24)} .nst2.bad .stbar i{background:linear-gradient(90deg,#dc2626,#f87171)}
   .ni2{width:22px;height:22px;display:grid;place-items:center;color:var(--acc-t)} .ni2 svg{width:17px;height:17px}
   .nst2.warn .ni2{color:var(--slow)} .nst2.bad .ni2{color:var(--down)}
-  @media (max-width:1250px){ .ncomp.has-store{grid-template-columns:minmax(0,1fr) minmax(0,1fr)} .nstore2{grid-column:1/-1;border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:12px} }
+  @media (max-width:1420px){ .nst2{grid-template-columns:22px minmax(0,1fr) 40px 38px} }
+  @media (max-width:1250px){ .nst2{grid-template-columns:22px 112px minmax(40px,1fr) 38px} .ncomp.has-store{grid-template-columns:minmax(0,1fr) minmax(0,1fr)} .nstore2{grid-column:1/-1;border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:12px} }
   @media (max-width:720px){ .ncomp,.ncomp.has-store{grid-template-columns:1fr} .nstore2{grid-template-columns:1fr} }
   .card.syn{cursor:default} a.card.syn{cursor:pointer}
   .card.syn.crit{border-color:rgba(248,113,113,.55);box-shadow:0 0 0 1px rgba(248,113,113,.2),0 0 46px -14px rgba(248,113,113,.45)}
@@ -668,6 +669,20 @@
   #newsPill b{font-weight:600} #newsPill .x{border:0;background:none;color:var(--muted);font-size:18px;cursor:pointer;padding:0 4px;line-height:1}
   @keyframes npill{0%,100%{box-shadow:0 12px 36px rgba(0,0,0,.35),0 0 0 0 rgba(124,156,255,.45)}60%{box-shadow:0 12px 36px rgba(0,0,0,.35),0 0 0 10px rgba(124,156,255,0)}}
   @media (max-width:640px){#newsPill{left:12px;right:12px;bottom:12px;justify-content:space-between}}
+  /* history */
+  #btnHist{position:relative} .hdot{display:none;width:8px;height:8px;border-radius:50%;background:var(--acc-t);box-shadow:0 0 8px var(--acc-t)}
+  #btnHist.new .hdot{display:block}
+  @media (max-width:1420px){#btnHist .lbl,#btnNotify .lbl{display:none} .hdot{position:absolute;top:6px;right:6px}}
+  @media (min-width:1101px) and (max-width:1420px){header h1{font-size:clamp(30px,3.1vw,44px)}}
+  .hfil{display:flex;gap:8px;margin-bottom:6px} .hfil .btn.on{border-color:var(--acc-t);color:var(--acc-t)}
+  .hlist{max-height:min(62vh,620px);overflow:auto;margin:0 -6px;padding:0 6px}
+  .hday{font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin:16px 0 4px}
+  .hrow{display:grid;grid-template-columns:46px 24px minmax(0,1fr);gap:6px;padding:8px 0;border-top:1px solid var(--line);font-size:14px;line-height:1.45}
+  .hday + .hrow{border-top:0}
+  .hrow time{font-family:var(--mono);font-size:13px;color:var(--muted);line-height:20px} .hrow b{font-weight:600;overflow-wrap:anywhere}
+  .hrow p{margin:2px 0 0;font-size:13px;color:var(--muted);white-space:pre-line;overflow-wrap:anywhere}
+  .hrow.fresh b::after{content:"new";margin-left:8px;font:600 11px var(--sans);color:var(--acc-t)}
+  .hnone{padding:26px 0;text-align:center;color:var(--muted)}
   /* notifications: which cards */
   #btnNotify.pulse{animation:npill 1.6s ease-in-out 5}
   .wok{color:var(--up);font-weight:700} .wno{color:var(--down);font-weight:700}
@@ -871,6 +886,8 @@
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="lbl">Notifications</span></button>
       <button class="btn" id="btnUpdate" title="Update the Linux machines on Proxmox">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span class="lbl">Update</span><span class="ucount" id="updCount"></span></button>
+      <button class="btn hide" id="btnHist" title="What has happened the last 30 days">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span class="lbl">History</span><i class="hdot"></i></button>
       <button class="btn" id="btnEdit" title="Edit services (E)">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="m14 6 4 4"/></svg><span class="lbl">Edit</span></button>
       <button class="btn" id="btnAuth" title="Log in">
@@ -1086,6 +1103,14 @@
   <div class="wholist" id="whoList"></div>
   <div class="formerr" id="whoErr"></div>
   <div class="btns"><button type="button" class="btn sm left" id="whoSettings">Settings…</button><button type="button" class="btn sm" data-close>Cancel</button><button type="button" class="btn sm primary" id="whoSave">Save</button></div>
+</div></dialog>
+
+<!-- history -->
+<dialog id="dlgHist" style="width:min(620px,calc(100vw - 32px))"><div class="dlg">
+  <h3>🕘 History</h3>
+  <div class="hfil" id="hFil"><button type="button" class="btn sm" data-f="">All</button><button type="button" class="btn sm" data-f="problem">Problems</button><button type="button" class="btn sm" data-f="update">Updates</button></div>
+  <div class="hlist" id="hList" tabindex="-1"></div>
+  <div class="btns"><button type="button" class="btn sm primary" data-close>Close</button></div>
 </div></dialog>
 
 <!-- console hint -->
@@ -1426,6 +1451,33 @@ function ntButton(on){
   b.classList.toggle("hide", !(S.me.auth && on));
   return !was && S.me.auth && on;
 }
+/* ================================================================ history: what has happened */
+const H = {list:[], f:"", seen:0};
+const hSeen = () => { try { return +localStorage.getItem("hd-hist-seen") || 0; } catch { return H.seen; } };
+function histButton(top){
+  $("#btnHist").classList.toggle("hide", !S.me.auth || IS_FILE);
+  if (top != null) $("#btnHist").classList.toggle("new", top > hSeen());
+}
+function histRender(){
+  $("#hFil").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.f === H.f));
+  const rows = H.list.filter(e => !H.f || e.c === H.f), day = t => new Date(t * 1000).toDateString(), now = Date.now() / 1000;
+  let last = "", out = "";
+  for (const e of rows){
+    const d = day(e.t);
+    if (d !== last){ last = d; out += `<div class="hday">${d === day(now) ? "Today" : d === new Date(Date.now() - 864e5).toDateString() ? "Yesterday" : esc(new Date(e.t * 1000).toLocaleDateString("en-GB", {weekday:"long", day:"numeric", month:"long"}))}</div>`; }
+    const m = e.title.match(/^(\S+) (.*)$/s), [icon, text] = m && !/[a-z0-9]/i.test(m[1]) ? [m[1], m[2]] : ["", e.title];
+    out += `<div class="hrow${e.id > H.seen ? " fresh" : ""}"><time>${new Date(e.t * 1000).toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"})}</time><span>${esc(icon)}</span><div><b>${esc(text)}</b>${e.note ? `<p>${esc(e.note)}</p>` : ""}</div></div>`;
+  }
+  $("#hList").innerHTML = out || `<div class="hnone">${H.list.length ? "Nothing of this kind in the last 30 days." : "Nothing has happened yet. From now on, everything that goes down, comes back or is updated is written here."}</div>`;
+}
+$("#hFil").onclick = e => { const b = e.target.closest("button"); if (b){ H.f = b.dataset.f; histRender(); $("#hList").scrollTop = 0; } };
+$("#btnHist").onclick = async () => {
+  try { H.list = (await api("api/history")).events; } catch (x){ return toast(x.message, {bad:true}); }
+  const top = Math.max(0, ...H.list.map(e => e.id));
+  H.seen = hSeen() || top; H.f = ""; histRender();
+  $("#dlgHist").showModal(); $("#hList").scrollTop = 0; $("#hList").focus();
+  try { localStorage.setItem("hd-hist-seen", top); } catch {} $("#btnHist").classList.remove("new");
+};
 async function ntRefresh(){
   if (!S.me.auth || IS_FILE){ ntButton(false); return; }
   try { const n = await api("api/notify"); S.nt = n; ntButton(n.on); } catch {}
@@ -2251,7 +2303,7 @@ function applySyn(record){
 
 /* ---------- status ---------- */
 async function poll(){
-  const tasks = [api("api/status").then(d => { S.results = d.results || {}; S.ups = d.ups || {}; return true; })
+  const tasks = [api("api/status").then(d => { S.results = d.results || {}; S.ups = d.ups || {}; histButton(d.hist); return true; })
     .catch(e => { if (e.status === 401) location.reload(); return false; })];
   if (!IS_FILE) tasks.push(api("api/proxmox").then(d => { S.px = d; renderPx(); }).catch(() => {}));
   const [ok] = await Promise.all(tasks);
@@ -2883,7 +2935,7 @@ async function loadMe(){
   renderPx(); footer();
   if (S.results && S.cards){ applyStatus(S.results, false); applySyn(false); }   /* show or hide the owner-only buttons now */
   if (S.me.auth) checkJob(true);
-  ntRefresh();
+  ntRefresh(); histButton();
 }
 
 /* ================================================================ editing */

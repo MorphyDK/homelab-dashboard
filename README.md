@@ -86,7 +86,7 @@ How many updates wait for the **host itself**, when a new kernel needs a **reboo
 Battery, runtime, load and voltage from your UPS card, live during a power cut, with every outage logged. Next to it: Pi-hole's queries, blocked and clients (v6).
 
 ### 🔔 Notifications on your phone
-Through the free [ntfy](https://ntfy.sh) app: a service down for 2 minutes, a failing disk, a power cut, a stopped machine, updates waiting. Pick per card with ✓/✕, set quiet hours. Messages wait while the internet is down.
+Through the free [ntfy](https://ntfy.sh) app: a service down for 2 minutes, a failing disk, a power cut, a stopped machine, updates waiting. One fault, one message, with what else it took down. **🕘 History** keeps the last 30 days, also without the app.
 
 ### 📱 An app on your phone
 Add it to your home screen and it opens full screen with its own icon.
@@ -553,6 +553,10 @@ The panel shows the share of queries blocked today, the number of queries and bl
 6. A **🔔 Notifications** button now sits at the top of the page. Tap it and give each card and machine a green ✓ (sends) or a red ✕ (quiet). Only machines that start at boot are watched.
 
 The topic is a long random name and works like a password: anyone who knows it can read your messages, so keep it to yourself. If you think someone knows it, use **Advanced → Make a new topic**. Running your own ntfy server? Enter its address under **Advanced**. Tapping a message opens the dashboard.
+
+**One fault, one message.** When a container stops, you get one message that also names the cards that went down with it, not one for each. The same goes for the Proxmox host and a NAS. No alarms for what you start yourself: updates and restarts from the dashboard, a machine that is stopped while it is backed up, and the first 8 minutes after the host has started. If something is still down afterwards, you are told.
+
+**🕘 History** at the top of the page (when you are logged in) lists what went down, came back or was updated during the last 30 days. It works without ntfy, and it also shows cards you have set to ✕. A dot means something new. Anything gone for less than 2 minutes is left out.
 
 <br>
 

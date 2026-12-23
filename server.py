@@ -265,7 +265,7 @@ def tf_try(code, ip):
             _tf_wrong.clear()
         return how
     if n == 4:
-        notify("security", "🔐 Wrong login codes", f"Someone at {ip} typed the right password but wrong codes. "
+        tell("security", "🔐 Wrong login codes", f"Someone at {ip} typed the right password but wrong codes. "
                "If it wasn't you, change your password: setup.sh → 3.", 5, ["warning"], urgent=True)
     return None
 
@@ -1695,6 +1695,7 @@ def _refresh_ips(cfg, node, guests):
 UPTIME_FILE = os.path.join(STATE, "uptime.json")
 AVAIL_DAYS = 30
 _av_lock = threading.Lock()
+_host_back = []            # restarts of the host that have not been told yet: (off, boot)
 
 
 def _av_day(ts):
@@ -1735,6 +1736,7 @@ def uptime_tick(now=None, ok=None, boot=None):
                 _av_add(st, last, boot, "down")                  # the host was off or rebooting
                 _av_add(st, boot, now, "up")
                 _av_outage(st, off, boot, "restart")
+                _host_back.append((off, boot))
             elif gap <= 180:
                 _av_add(st, last, now, "up" if (prev_ok and ok) else "down")
                 if prev_ok and not ok:
@@ -1786,6 +1788,10 @@ def _uptime_loop():
                 if ok and data and data.get("node", {}).get("uptime"):
                     boot = read_at - int(data["node"]["uptime"])   # counted from when it was read
                 uptime_tick(ok=ok, boot=boot)
+                while _host_back:
+                    off, back = _host_back.pop(0)
+                    tell("proxmox", "🔁 The Proxmox host has restarted", f"It was off for about {_mins(back - off)}.", 3, ["repeat"], at=off,
+                         push=not ntfy_cfg(cfg)["mute"]["host"] and not (_nt["host"].get("host") or {}).get("sent"))
         except Exception as exc:  # noqa: BLE001 - never let this loop die
             print(f"uptime: {exc}", file=sys.stderr, flush=True)
         time.sleep(60)
@@ -2131,8 +2137,11 @@ def reboot_guest(guest_id):
     if "@@REBOOTING" not in p.stdout:
         msg = (p.stderr or p.stdout).strip().splitlines()
         raise ValueError(f"Reboot failed: {msg[-1] if msg else 'unknown error'}")
+    _own_work[str(int(guest_id))] = time.time() + OWN_CALM     # our own restart is not a fault
     with _px_lock:
+        name = next((g["name"] for g in (_px["data"] or {}).get("guests", []) if g["id"] == int(guest_id)), None) or e.get("name") or guest_id
         _px["at"] = 0
+    hist_add("update", f"🔁 {name} restarted from the dashboard")
     threading.Thread(target=_after_reboot, args=(str(int(guest_id)),), daemon=True).start()
 
 
@@ -2709,6 +2718,18 @@ class AptProgress:
         return True
 
 
+def _hist_job(res, plex_job):
+    good = [g for g in res if g.get("state") == "ok" and (g.get("upgraded") or plex_job)]
+    size = lambda g: g.get("plexVer", "") if plex_job else f"{g['upgraded']} package{'' if g['upgraded'] == 1 else 's'}"
+    if len(good) == 1:
+        hist_add("update", f"⬆️ {good[0]['name']} updated", size(good[0]))
+    elif good:
+        hist_add("update", f"⬆️ {len(good)} machines updated", ", ".join(f"{g['name']} ({size(g)})" for g in good))
+    for g in res:
+        if g.get("state") == "failed":
+            hist_add("problem", f"⚠️ {g['name']} was not updated", g.get("reason") or "")
+
+
 def _run_update(plan):
     done = {"ok": 0, "failed": 0, "skipped": 0, "upgraded": 0, "reboot": []}
     try:
@@ -2791,6 +2812,8 @@ def _run_update(plan):
             ok_ids = [g["id"] for g in _job["guests"].values() if g.get("state") == "ok"]
             reboot_ids = [g["id"] for g in _job["guests"].values() if g.get("state") == "ok" and g.get("reboot")]
             plex_job = _job["kind"] == "plex"
+            res = [dict(g) for g in _job["guests"].values()]
+        _hist_job(res, plex_job)
         with _plex_lock:
             for p in plan:      # look again at once: the version has changed
                 if str(p["id"]) in _plex:
@@ -3019,7 +3042,7 @@ class NtfyRejected(OSError):
 def ntfy_send(n, msg):
     """One message to ntfy (JSON publishing, so any letters work). Raises OSError when it can't be sent."""
     body = {"topic": n["topic"], "title": msg["title"][:120], "message": msg["body"][:1000],
-            "priority": msg["prio"], "tags": msg.get("tags", [])}
+            "priority": msg["prio"]}                # no tags: ntfy would put the same symbol in front once more
     if n.get("click"):
         body["click"] = n["click"]
     req = urllib.request.Request(n["server"].rstrip("/"), data=json.dumps(body).encode(), method="POST",
@@ -3031,6 +3054,147 @@ def ntfy_send(n, msg):
         raise (NtfyRejected if exc.code in (400, 413, 422) else OSError)(f"ntfy answered {exc.code}") from None
     except (urllib.error.URLError, ValueError, ssl.SSLError) as exc:
         raise OSError(str(getattr(exc, "reason", "") or exc)) from None
+
+
+# ---- History: what has happened, also when messages are off or a card is muted
+#
+# The same looks that make the phone messages write one line here each. 30 days, only for the owner.
+
+HISTORY = os.path.join(STATE, "history.json")
+HIST_DAYS, HIST_MAX = 30, 1000
+_hist_lock = threading.Lock()
+
+
+def _hist_read():
+    try:
+        return read_json(HISTORY, {})
+    except (OSError, ValueError):
+        return {}                                    # damaged: start a new one
+
+
+def _hist_clean(st, now=None):
+    now = now or time.time()
+    evs = st.get("events") if isinstance(st, dict) and isinstance(st.get("events"), list) else []
+    evs = [e for e in evs if isinstance(e, dict) and isinstance(e.get("t"), int) and isinstance(e.get("id"), int)
+           and isinstance(e.get("title"), str) and now - HIST_DAYS * 86400 < e["t"] < now + 86400]
+    return sorted(evs, key=lambda e: (e["t"], e["id"]))[-HIST_MAX:]
+
+
+def hist_add(cat, title, note="", at=None):
+    """One line. cat is "problem", "update" or "other"; at is when it really happened (default now)."""
+    now = time.time()
+    try:
+        with _hist_lock:
+            evs = _hist_clean(_hist_read(), now)
+            top = max((e["id"] for e in evs), default=0)
+            evs.append({"id": max(int(now * 1000), top + 1), "t": int(at or now), "c": cat, "title": title[:200], "note": note[:1500]})
+            write_json(HISTORY, {"events": _hist_clean({"events": evs}, now)}, 0o600)
+            _hist_top[0] = None
+    except OSError as exc:                           # a full disk must never stop the messages
+        print(f"history: {exc}", file=sys.stderr, flush=True)
+
+
+_hist_top = [None]
+
+
+def hist_view():
+    return list(reversed(_hist_clean(_hist_read())))
+
+
+def hist_top():
+    """The newest line's number: lets the page show a dot when something new has happened."""
+    with _hist_lock:
+        if _hist_top[0] is None:
+            _hist_top[0] = max((e["id"] for e in _hist_clean(_hist_read())), default=0)
+        return _hist_top[0]
+
+
+def tell(kind, title, body, prio=3, tags=(), urgent=False, push=True, cat="problem", note=None, at=None):
+    """Something happened: always a line in the history, and a message to the phone unless push is False."""
+    hist_add(cat, title, body if note is None else note, at)
+    if push:
+        notify(kind, title, body, prio, tags, urgent)
+
+
+# ---- One fault, one message: is there already a reason why something at this address is down?
+
+BOOT_CALM = 8 * 60         # after the host has started: time for everything to come up
+OWN_CALM = 5 * 60          # after a restart from the dashboard
+LOCK_CALM = 3 * 3600       # a machine that is stopped while Proxmox backs it up
+_ip_owner = {}             # address -> machine id, remembered because a stopped machine has no address
+_own_work = {}             # machine id -> calm until (restarted from the dashboard)
+_locked = {}               # machine id -> since when it has been stopped and locked
+
+
+def _bad_now(store, key):
+    s = _nt[store].get(key) or {}
+    return bool(s.get("sent") or s.get("since"))
+
+
+def _busy_by_us(gid, now):
+    with _job_lock:
+        if _job["running"] and gid in _job["guests"] and _job["guests"][gid].get("state") != "skipped":
+            return True
+    return now < _own_work.get(gid, 0)
+
+
+def _host_booting(now):
+    with _px_lock:
+        up = ((_px["data"] or {}).get("node") or {}).get("uptime")
+        return bool(up) and not _px["error"] and int(up) + now - _px["at"] < BOOT_CALM
+
+
+def _together(store, key, first):
+    """The other one broke at about the same time (or later), so an old fault never hides a new one."""
+    s = _nt[store].get(key) or {}
+    return _bad_now(store, key) and (s.get("first") or s.get("since") or 0) > first - 600
+
+
+def _explained(host, now, muted=False, me=None, nas=True):
+    """True while something else explains it, so it needs no message of its own. The other one must really send
+    its message (not muted, not switched off), else this one would be lost."""
+    n = ntfy_cfg()
+    first = me["first"] if me and me.get("since") and me.get("first") else now
+    sends = lambda kind, quiet: muted or not n["on"] or (n["events"].get(kind) and not quiet)
+    if nas and any(k.rsplit(":", 1)[0] == host and _together("synona", k, first) and sends("services", k in n["mute"]["syno"])
+                   for k in list(_nt["synona"])):
+        return True
+    gid = _ip_owner.get(host)
+    if gid is None:
+        return False
+    return (_busy_by_us(gid, now) or _host_booting(now) or now - _locked.get(gid, 0) < LOCK_CALM
+            or (_together("host", "host", first) and sends("proxmox", n["mute"]["host"]))
+            or (_bad_now("guests", gid) and sends("proxmox", gid in n["mute"]["guests"])))
+
+
+def _also_down(match):
+    """Cards that are down right now at the addresses match() accepts."""
+    res = status().get("results", {})
+    out = []
+    for g in load_services().get("groups", []):
+        for it in g.get("items", []):
+            r = res.get(f'{it.get("host")}:{it.get("port")}')
+            if r and not r.get("up") and match(it["host"]) and (it.get("name") or it["host"]) not in out:
+                out.append(it.get("name") or it["host"])
+    return out
+
+
+def _with_also(text, names, most=6):
+    return text + (f"\nAlso down because of this: {_names(names, most)}" if names else "")
+
+
+def _learn_owners(cfg, data):
+    for gid, e in (cfg.get("guests") or {}).items():
+        if isinstance(e, dict) and e.get("ip"):
+            _ip_owner[e["ip"]] = str(gid)
+    with _px_lock:
+        ips = dict(_px["ips"])
+        if data and time.time() - _px["ips_at"] > 900 and not _px["ips_busy"]:
+            _px["ips_busy"] = True
+            threading.Thread(target=_refresh_ips, args=(cfg, data["node"]["name"], data["guests"]), daemon=True).start()
+    for gid, lst in ips.items():
+        for ip in lst:
+            _ip_owner[ip] = str(gid)
 
 
 def notify(kind, title, body, prio=3, tags=(), urgent=False):
@@ -3083,20 +3247,24 @@ def _mins(sec):
     return f"{sec // 3600} h {sec % 3600 // 60} min"
 
 
-def _watch(store, key, bad, now, label):
+def _watch(store, key, bad, now, label, hold=False):
     """Tracks one thing that can be down. Returns 'down' once it has been bad for DOWN_AFTER,
-    'up' when it comes back after a 'down', else None."""
+    'up' when it comes back after a 'down', else None. While hold is true (something else explains it) the
+    clock starts over, so if it is still down when that is over, it is told after all."""
     s = store.setdefault(key, {"since": None, "sent": False, "label": label})
     s["label"] = label
     if bad:
         if s["since"] is None:
+            s["since"] = s["first"] = now
+        if hold and not s["sent"]:
             s["since"] = now
+            return None
         if not s["sent"] and now - s["since"] >= DOWN_AFTER:
             s["sent"] = True
             return "down"
     else:
         if s["sent"]:
-            s["back_after"] = now - (s["since"] or now)      # how long it was gone in all
+            s["back_after"] = now - (s.get("first") or s["since"] or now)      # how long it was gone in all
             s.update(since=None, sent=False)
             return "up"
         s["since"] = None
@@ -3111,30 +3279,34 @@ def _check_services(now):
                 names.setdefault(f'{it["host"]}:{int(it["port"])}', []).append(it.get("name") or it["host"])
     res = status().get("results", {})
     muted = set(ntfy_cfg()["mute"]["svc"])
-    down, up = [], []
+    down, up = [], []                                # (name, sends messages, when or how long)
     for key, who in names.items():
         r = res.get(key)
         if r is None:
             continue
-        if key in muted:
-            _nt["svc"].pop(key, None)                # muted: forget it, so turning it on again starts fresh
-            continue
-        what = _watch(_nt["svc"], key, not r.get("up"), now, " / ".join(who))
+        bad, quiet = not r.get("up"), key in muted
+        what = _watch(_nt["svc"], key, bad, now, " / ".join(who),
+                      hold=bad and _explained(key.rsplit(":", 1)[0], now, quiet, _nt["svc"].get(key)))
+        s = _nt["svc"][key]
         if what == "down":
-            down.append(_nt["svc"][key]["label"])
+            down.append((s["label"], not quiet, s.get("first") or now))
         elif what == "up":
-            up.append((_nt["svc"][key]["label"], _nt["svc"][key].get("back_after", 0)))
+            up.append((s["label"], not quiet, s.get("back_after", 0)))
     for key in list(_nt["svc"]):
-        if key not in names or key in muted:
+        if key not in names:
             del _nt["svc"][key]                      # card removed: forget it
-    if len(down) == 1:
-        notify("services", f"🔴 {down[0]} is down", f"Not answering for {_mins(DOWN_AFTER)}.", 4, ["red_circle"])
-    elif down:
-        notify("services", f"🔴 {len(down)} services are down", _names(down), 4, ["red_circle"])
-    if len(up) == 1:
-        notify("services", f"✅ {up[0][0]} is up again", f"It was down for {_mins(up[0][1])}.", 3, ["white_check_mark"])
-    elif up:
-        notify("services", f"✅ {len(up)} services are up again", _names([u[0] for u in up]), 3, ["white_check_mark"])
+    title = lambda lst, one, many: one.format(lst[0][0]) if len(lst) == 1 else many.format(len(lst))
+    if down:
+        T = ("🔴 {} is down", "🔴 {} services are down")
+        hist_add("problem", title(down, *T), "" if len(down) == 1 else _names([d[0] for d in down], 50), min(d[2] for d in down))
+        if (lst := [d for d in down if d[1]]):
+            notify("services", title(lst, *T), f"Not answering for {_mins(DOWN_AFTER)}." if len(lst) == 1 else _names([d[0] for d in lst]), 4, ["red_circle"])
+    if up:
+        T = ("✅ {} is up again", "✅ {} services are up again")
+        body = lambda lst, most: f"It was down for {_mins(lst[0][2])}." if len(lst) == 1 else _names([u[0] for u in lst], most)
+        hist_add("problem", title(up, *T), body(up, 50))
+        if (lst := [u for u in up if u[1]]):
+            notify("services", title(lst, *T), body(lst, 4), 3, ["white_check_mark"])
 
 
 def _check_ups(now):
@@ -3145,9 +3317,7 @@ def _check_ups(now):
     for key, it in targets.items():
         if it.get("type") != "ups":
             continue
-        if key in muted:
-            _nt["ups"].pop(key, None)
-            continue
+        push = key not in muted
         r = data.get(key)
         if not r or not r.get("ok"):
             continue
@@ -3158,19 +3328,19 @@ def _check_ups(now):
                 s.update(bat=True, start=now, lowest=r.get("charge"))
                 bits = [f"{r['charge']}%" if r.get("charge") is not None else "",
                         f"{r['minutes']} min runtime" if r.get("minutes") is not None else ""]
-                notify("ups", "⚡ Power cut: UPS on battery", f"{name}: " + " · ".join(b for b in bits if b),
-                       5, ["zap"], urgent=True)
+                tell("ups", "⚡ Power cut: UPS on battery", f"{name}: " + " · ".join(b for b in bits if b),
+                     5, ["zap"], urgent=True, push=push)
             if r.get("charge") is not None:
                 s["lowest"] = min(x for x in (s["lowest"], r["charge"]) if x is not None)
             low = r.get("battery") in ("low", "depleted") or (r.get("charge") is not None and r["charge"] <= 30)
             if low and not s["low"]:
                 s["low"] = True
-                notify("ups", "🪫 UPS battery is low",
-                       f"{name}: {r.get('charge', '?')}% left, about {r.get('minutes', '?')} min.", 5, ["warning"], urgent=True)
+                tell("ups", "🪫 UPS battery is low",
+                     f"{name}: {r.get('charge', '?')}% left, about {r.get('minutes', '?')} min.", 5, ["warning"], urgent=True, push=push)
         elif s["bat"]:
             took = _mins(now - (s["start"] or now))
             lowest = f" · lowest {s['lowest']}%" if s["lowest"] is not None else ""
-            notify("ups", "🔌 Power is back", f"{name} ran on battery for {took}{lowest}.", 3, ["electric_plug"])
+            tell("ups", "🔌 Power is back", f"{name} ran on battery for {took}{lowest}.", 3, ["electric_plug"], push=push)
             s.update(bat=False, low=False, start=None, lowest=None)
 
 
@@ -3188,9 +3358,7 @@ def _check_synology(now):
     for key, it in targets.items():
         if it.get("type") != "synology":
             continue
-        if key in muted:
-            _nt["synona"].pop(key, None); _nt["syno"].pop(key, None)
-            continue
+        push = key not in muted
         live.add(key)
         name = it.get("name") or "Synology"
         r = data.get(key)
@@ -3198,9 +3366,11 @@ def _check_synology(now):
             continue                                 # not read yet
         what = _watch(_nt["synona"], key, not r.get("ok"), now, name)
         if what == "down":
-            notify("services", f"🔴 {name} is not answering", f"No answer for {_mins(DOWN_AFTER)}.", 4, ["red_circle"])
+            also = _also_down(lambda h, me=it["host"]: h == me)
+            tell("services", f"🔴 {name} is not answering", _with_also(f"No answer for {_mins(DOWN_AFTER)}.", also), 4, ["red_circle"], push=push,
+                 note=_with_also("", also, 50).strip(), at=_nt["synona"][key].get("first"))
         elif what == "up":
-            notify("services", f"✅ {name} answers again", f"It was gone for {_mins(_nt['synona'][key].get('back_after', 0))}.", 3, ["white_check_mark"])
+            tell("services", f"✅ {name} answers again", f"It was gone for {_mins(_nt['synona'][key].get('back_after', 0))}.", 3, ["white_check_mark"], push=push)
         if not r.get("ok"):
             continue
         issues = []
@@ -3215,9 +3385,9 @@ def _check_synology(now):
         s = _nt["syno"].setdefault(key, {"issues": []})
         new = [x for x in issues if x not in s["issues"]]
         if new:
-            notify("services", f"⚠️ {name} needs attention", "\n".join(issues), 5, ["warning"], urgent=True)
+            tell("services", f"⚠️ {name} needs attention", "\n".join(issues), 5, ["warning"], urgent=True, push=push)
         elif s["issues"] and not issues:
-            notify("services", f"✅ {name} is healthy again", "No more disk or pool problems.", 3, ["white_check_mark"])
+            tell("services", f"✅ {name} is healthy again", "No more disk or pool problems.", 3, ["white_check_mark"], push=push)
         s["issues"] = issues
     for store in ("syno", "synona"):
         for key in list(_nt[store]):
@@ -3230,28 +3400,28 @@ def _check_pbs(now):
     muted = set(ntfy_cfg()["mute"]["pbs"])
     data, live = dict(_pbs["last"]), set()
     for key, it in _pbs_targets().items():
-        if key in muted:
-            _nt["pbsna"].pop(key, None); _nt["pbs"].pop(key, None)
-            continue
+        push = key not in muted
         live.add(key)
         name = it.get("name") or "Proxmox Backup Server"
         r = data.get(key)
         if r is None or r.get("why") == "setup":
             continue
-        what = _watch(_nt["pbsna"], key, r.get("why") == "down", now, name)
+        what = _watch(_nt["pbsna"], key, r.get("why") == "down", now, name,
+                      hold=r.get("why") == "down" and _explained(it["host"], now, not push, _nt["pbsna"].get(key)))
         if what == "down":
-            notify("services", f"🔴 {name} is not answering", f"No answer for {_mins(DOWN_AFTER)}. New backups can't be saved while it is off.", 4, ["red_circle"])
+            tell("services", f"🔴 {name} is not answering", f"No answer for {_mins(DOWN_AFTER)}. New backups can't be saved while it is off.", 4, ["red_circle"], push=push,
+                 note="New backups can't be saved while it is off.", at=_nt["pbsna"][key].get("first"))
         elif what == "up":
-            notify("services", f"✅ {name} answers again", f"It was gone for {_mins(_nt['pbsna'][key].get('back_after', 0))}.", 3, ["white_check_mark"])
+            tell("services", f"✅ {name} answers again", f"It was gone for {_mins(_nt['pbsna'][key].get('back_after', 0))}.", 3, ["white_check_mark"], push=push)
         if r.get("why") in ("down", "api"):
             continue                                 # no news about the backups themselves
         issues = r["issues"] if r.get("ok") else ["The dashboard can't read it: " + ("certificate changed" if r.get("why") == "cert" else "the token is not accepted")]
         s = _nt["pbs"].setdefault(key, {"issues": []})
         if [x for x in issues if x not in s["issues"]]:
             hot = any("damaged" in x or "almost full" in x for x in issues)
-            notify("services", f"⚠️ {name} needs attention", "\n".join(issues), 5 if hot else 4, ["warning"])
+            tell("services", f"⚠️ {name} needs attention", "\n".join(issues), 5 if hot else 4, ["warning"], push=push)
         elif s["issues"] and not issues:
-            notify("services", f"✅ {name} is healthy again", "No more problems with the backups.", 3, ["white_check_mark"])
+            tell("services", f"✅ {name} is healthy again", "No more problems with the backups.", 3, ["white_check_mark"], push=push)
         s["issues"] = issues
     for store in ("pbs", "pbsna"):
         for key in list(_nt[store]):
@@ -3274,43 +3444,53 @@ def _check_proxmox(now):
         except PveError as exc:
             err = str(exc)
     mute = ntfy_cfg(cfg)["mute"]
-    if mute["host"]:
-        _nt["host"].clear()
-        what = None
-    else:
-        what = _watch(_nt["host"], "host", err is not None, now, "Proxmox host")
+    _learn_owners(cfg, data)
+    what = _watch(_nt["host"], "host", err is not None, now, "Proxmox host")
     if what == "down":
-        notify("proxmox", "🔴 The Proxmox host is not answering", f"No answer for {_mins(DOWN_AFTER)}.", 5, ["red_circle"], urgent=True)
+        also = _also_down(lambda h: h in _ip_owner)
+        tell("proxmox", "🔴 The Proxmox host is not answering", _with_also(f"No answer for {_mins(DOWN_AFTER)}.", also), 5, ["red_circle"],
+             urgent=True, push=not mute["host"], note=_with_also("", also, 50).strip(), at=_nt["host"]["host"].get("first"))
     elif what == "up":
-        notify("proxmox", "✅ The Proxmox host answers again", f"Gone for {_mins(_nt['host']['host'].get('back_after', 0))}.", 3, ["white_check_mark"])
+        tell("proxmox", "✅ The Proxmox host answers again", f"Gone for {_mins(_nt['host']['host'].get('back_after', 0))}.", 3, ["white_check_mark"],
+             push=not mute["host"])
     if err or not data:
         return
-    stopped, started = [], []
+    stopped, started, ids = [], [], []
     seen = set()
     for g in data.get("guests", []):
+        gid = str(g["id"])
+        off = g.get("status") != "running"
+        if off and g.get("lock"):
+            _locked.setdefault(gid, now)
+        else:
+            _locked.pop(gid, None)
         if not g.get("onboot"):
             continue                                 # only machines that are meant to run
-        gid = str(g["id"])
-        if gid in mute["guests"]:
-            continue
         seen.add(gid)
         label = f'{"CT" if g["type"] == "lxc" else "VM"} {g["id"]} {g["name"]}'
-        bad = g.get("status") != "running" and not g.get("lock")
-        what = _watch(_nt["guests"], gid, bad, now, label)
+        what = _watch(_nt["guests"], gid, off and not g.get("lock"), now, label,
+                      hold=_busy_by_us(gid, now) or _host_booting(now))
         if what == "down":
-            stopped.append(label)
+            stopped.append((label, gid not in mute["guests"])); ids.append(gid)
         elif what == "up":
-            started.append(label)
+            started.append((label, gid not in mute["guests"]))
     for gid in list(_nt["guests"]):
         if gid not in seen:
             del _nt["guests"][gid]
-    if len(stopped) == 1:
-        notify("proxmox", f"⏹ {stopped[0]} has stopped", "It starts at boot, but it is not running now.", 4, ["stop_button"])
-    elif stopped:
-        notify("proxmox", f"⏹ {len(stopped)} machines have stopped", _names(stopped), 4, ["stop_button"])
+    title = lambda lst, one, many: one.format(lst[0][0]) if len(lst) == 1 else many.format(len(lst))
+    if stopped:
+        T = ("⏹ {} has stopped", "⏹ {} machines have stopped")
+        also = _also_down(lambda h: _ip_owner.get(h) in ids)
+        text = lambda lst, most: "It starts at boot, but it is not running now." if len(lst) == 1 else _names([x[0] for x in lst], most)
+        hist_add("problem", title(stopped, *T), _with_also(text(stopped, 50), also, 50), min(_nt["guests"][i].get("first") or now for i in ids))
+        if (lst := [x for x in stopped if x[1]]):
+            notify("proxmox", title(lst, *T), _with_also(text(lst, 4), also), 4, ["stop_button"])
     if started:
-        notify("proxmox", f"▶️ {started[0]} is running again" if len(started) == 1 else f"▶️ {len(started)} machines are running again",
-               "All good again." if len(started) == 1 else _names(started), 3, ["arrow_forward"])
+        T = ("▶️ {} is running again", "▶️ {} machines are running again")
+        text = lambda lst, most: "All good again." if len(lst) == 1 else _names([x[0] for x in lst], most)
+        hist_add("problem", title(started, *T), "" if len(started) == 1 else text(started, 50))
+        if (lst := [x for x in started if x[1]]):
+            notify("proxmox", title(lst, *T), text(lst, 4), 3, ["arrow_forward"])
 
 
 def _check_updates(n, now):
@@ -3319,11 +3499,11 @@ def _check_updates(n, now):
     changed = False
     cur = version()
     if st.get("version") and st["version"] != cur:
-        notify("updates", f"⬆️ Dashboard updated to v{cur}", f"From v{st['version']}.", 2, ["arrow_up"])
+        tell("updates", f"⬆️ Dashboard updated to v{cur}", f"From v{st['version']}.", 2, ["arrow_up"], cat="update")
     if st.get("version") != cur:
         st["version"] = cur; changed = True
     mins, _, day = _now_local(n, now)
-    if mins >= SUMMARY_AT and st.get("day") != day:
+    if n["on"] and n["topic"] and mins >= SUMMARY_AT and st.get("day") != day:
         st["day"] = day; changed = True
         lines, sig = [], []
         cfg = load_config()
@@ -3379,7 +3559,10 @@ def _nt_snapshot():
 
 
 def _nt_restore():
-    st = read_json(NOTIFY_STATE, {})
+    try:
+        st = read_json(NOTIFY_STATE, {})
+    except (OSError, ValueError):
+        st = {}
     d = st.get("down") if isinstance(st, dict) and isinstance(st.get("down"), dict) else {}
     now = time.time()
     for store in ("syno", "pbs"):
@@ -3410,27 +3593,27 @@ def _notify_loop():
     while True:
         try:
             n = ntfy_cfg()
-            if n["on"] and n["topic"]:
-                now = time.time()
-                for part in (_check_services, _check_ups, _check_synology, _check_pbs, _check_proxmox):
-                    try:
-                        part(now)
-                    except Exception as exc:         # noqa: BLE001 - one broken part must not stop the rest
-                        print(f"notify {part.__name__}: {exc}", file=sys.stderr, flush=True)
+            on = n["on"] and n["topic"]
+            now = time.time()
+            # always looked at, for the history. The causes (host, machines, NAS) before what they explain
+            for part in (_check_ups, _check_proxmox, _check_synology, _check_pbs, _check_services):
                 try:
-                    _check_updates(n, now)
-                except Exception as exc:             # noqa: BLE001
-                    print(f"notify updates: {exc}", file=sys.stderr, flush=True)
+                    part(now)
+                except Exception as exc:             # noqa: BLE001 - one broken part must not stop the rest
+                    print(f"notify {part.__name__}: {exc}", file=sys.stderr, flush=True)
+            try:
+                _check_updates(n, now)
+            except Exception as exc:                 # noqa: BLE001
+                print(f"notify updates: {exc}", file=sys.stderr, flush=True)
+            if on:
                 _flush(n)
-                snap = _nt_snapshot()
-                if snap != saved:
-                    _nt_persist(snap)
-                    saved = snap
             else:
                 with _nt_lock:
                     _nt["queue"].clear()
-                for k in ("svc", "ups", "guests", "host", "syno", "synona", "pbs", "pbsna"):
-                    _nt[k].clear()
+            snap = _nt_snapshot()
+            if snap != saved:
+                _nt_persist(snap)
+                saved = snap
         except Exception as exc:                     # noqa: BLE001 - never let the loop die
             print(f"notify loop: {exc}", file=sys.stderr, flush=True)
         time.sleep(NOTIFY_EVERY)
@@ -4706,7 +4889,7 @@ def _tls_loop():
 #   * Not in it: the program (comes from GitHub), the port and which repository to update from.
 
 BKF_MAGIC = b"HOMELAB-DASHBOARD-BACKUP-1\n"
-BKF_FILES = ("config.json", "services.json", "id_ed25519", "id_ed25519.pub", "macs.json", "uptime.json", "ups_events.json",
+BKF_FILES = ("config.json", "services.json", "id_ed25519", "id_ed25519.pub", "macs.json", "uptime.json", "ups_events.json", "history.json",
              "tls/ca.crt", "tls/ca.key", "tls/server.crt", "tls/server.key", "tls/server.json")
 BKF_OPEN = ("services.json", "id_ed25519.pub", "ups_events.json")          # not secret: readable like before
 BKF_UNDO = os.path.join(STATE, "before-restore.json")
@@ -4812,7 +4995,7 @@ def bkf_check(p):
         files = {n: base64.b64decode(v, validate=True) for n, v in p["files"].items() if _bkf_name_ok(n)}
         cfg = json.loads(files["config.json"])
         svc = json.loads(files["services.json"])
-        for n in ("macs.json", "uptime.json", "ups_events.json"):
+        for n in ("macs.json", "uptime.json", "ups_events.json", "history.json"):
             if n in files and not isinstance(json.loads(files[n]), dict):
                 del files[n]
     except (KeyError, ValueError, TypeError):
@@ -4858,6 +5041,14 @@ def bkf_restore(p, keep_undo=True):
         for k in ("last", "ok", "downFrom", "boot"):
             up.pop(k, None)
         files["uptime.json"] = json.dumps(up).encode()
+    evs = {}                                                      # both histories are kept, and this is a line in it
+    for src in (files.get("history.json"), base64.b64decode(before["files"].get("history.json", ""))):
+        for e in _hist_clean(json.loads(src)) if src else []:
+            evs[(e["id"], e["title"])] = e
+    now = time.time()
+    evs["now"] = {"id": max([int(now * 1000)] + [e["id"] + 1 for e in evs.values()]), "t": int(now), "c": "other",
+                  "title": "💾 Dashboard restored from a backup" if keep_undo else "↩️ The restore was undone", "note": ""}
+    files["history.json"] = json.dumps({"events": _hist_clean({"events": list(evs.values())})}, ensure_ascii=False).encode()
     if keep_undo:
         write_json(BKF_UNDO, before, 0o600)
     with _file_lock:
@@ -5079,7 +5270,7 @@ class Handler(SimpleHTTPRequestHandler):
                                    "httpPort": int(load_config().get("port") or 80),
                                    "error": TLS["error"], "secure": self._is_tls(), **tls_info()})
             if path == "/api/status":
-                return self._json(status())
+                return self._json({**status(), "hist": hist_top()} if self._authed() else status())
             if path == "/api/services":
                 data = _public_services(load_services(), self._authed())
                 return self._json(_pihole_flags(data) if self._authed() else data)
@@ -5095,6 +5286,10 @@ class Handler(SimpleHTTPRequestHandler):
                 if not self._authed():
                     return self._json({"error": "You need to log in"}, 401)
                 return self._json(job_view(int(q.get("since", 0) or 0)))
+            if path == "/api/history":
+                if not self._authed():
+                    return self._json({"error": "You need to log in"}, 401)
+                return self._json({"events": hist_view(), "days": HIST_DAYS})
             if path == "/api/backup":
                 if not self._authed():
                     return self._json({"error": "You need to log in"}, 401)
@@ -5280,6 +5475,7 @@ class Handler(SimpleHTTPRequestHandler):
                     bkf_check(bkf_unlock(blob, bpw))             # never hand out a file that can't be restored
                     with _file_lock:
                         cfg = load_config(); cfg["backup_at"] = int(time.time()); write_json(CONFIG, cfg, 0o600)
+                    hist_add("other", "💾 Backup of the dashboard saved")
                     return self._json({"ok": True, "name": time.strftime("homelab-dashboard-%Y-%m-%d.backup"), "data": base64.b64encode(blob).decode()})
                 if act == "undo":
                     data = read_json(BKF_UNDO, None)
