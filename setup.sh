@@ -253,6 +253,15 @@ do_https_off() {
     || err "Could not turn HTTPS off"
 }
 
+do_2fa_off() {
+  installed || { err "The dashboard is not installed"; return; }
+  step "Turn off two-factor login"
+  echo -e "   ${D}For when you have lost both your phone and your backup codes.${N}"
+  echo -e "   ${D}You then log in with your password only, and can set it up again with a new phone.${N}"
+  yesno "Turn it off?" || return
+  local out; out="$(python3 "$APP/server.py" --2fa-off 2>&1)" && ok "$out" || err "$out"
+}
+
 # ------------------------------------------------------------------ menu
 
 while true; do
@@ -264,6 +273,7 @@ while true; do
   echo -e "  ${B}3${N}) Change password"
   echo -e "  ${B}4${N}) Status"
   echo -e "  ${B}5${N}) Turn off HTTPS ${D}(if the page won't open)${N}"
+  echo -e "  ${B}6${N}) Turn off two-factor login ${D}(lost phone and backup codes)${N}"
   echo -e "  ${B}q${N}) Quit"
   echo
   read -rp "$(echo -e "  ${C}Choose:${N} ")" choice
@@ -273,6 +283,7 @@ while true; do
     3) do_password; pause ;;
     4) do_status; pause ;;
     5) do_https_off; pause ;;
+    6) do_2fa_off; pause ;;
     q|Q) echo; exit 0 ;;
   esac
 done

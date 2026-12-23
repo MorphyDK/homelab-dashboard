@@ -50,6 +50,7 @@ TCP_TIMEOUT = 1.5
 MAX_BODY = 256 * 1024
 COOKIE = "hd_session"
 SESSION_DAYS = 30
+SESSION_SHORT = 12 * 3600       # "keep me logged in" not ticked (two-factor login)
 
 
 def version():
@@ -128,8 +129,8 @@ def check_password(pw, stored):
         return False
 
 
-def make_session(cfg):
-    exp = int(time.time()) + SESSION_DAYS * 86400
+def make_session(cfg, seconds=SESSION_DAYS * 86400):
+    exp = int(time.time()) + seconds
     sig = hmac.new(bytes.fromhex(cfg["session_secret"]), str(exp).encode(), "sha256").hexdigest()
     return f"{exp}.{sig}"
 
@@ -164,6 +165,289 @@ def login_attempt(ip):
 def login_ok(ip):
     with _fails_lock:
         _fails.pop(ip, None)
+
+
+# ---------------------------------------------------------------- two-factor login (TOTP, optional, off by default)
+#
+# The standard 6-digit codes of every authenticator app (RFC 6238). Kept in config.json "totp":
+# the shared secret, the last code used (a code works only once) and the backup codes as hashes.
+#   * The password is always checked first, and every attempt counts towards the login lock.
+#   * Someone who has the password still can't guess: after 10 wrong codes in 15 minutes, no codes are
+#     accepted from anyone for a while, and the owner gets a message on the phone.
+#   * Turning it on or off logs out every other device.
+#   * Locked out? setup.sh in the container can turn it off (server.py --2fa-off). The web page never can
+#     without the password and a code.
+
+TF_ISSUER = "Homelab Dashboard"
+TF_CODES = 10
+TF_ABC = "abcdefghjkmnpqrstuvwxyz23456789"             # no 0/o, 1/i/l
+TF_MAX_WRONG, TF_WINDOW = 10, 900
+_tf_pending = {}                                       # a set-up in progress: {"secret", "at"}
+_tf_wrong = []                                         # times of wrong codes that came with the right password
+_tf_lock = threading.Lock()
+
+
+def tf_on(cfg):
+    t = cfg.get("totp")
+    return isinstance(t, dict) and bool(t.get("secret"))
+
+
+def totp_at(secret, counter):
+    mac = hmac.new(base64.b32decode(secret), int(counter).to_bytes(8, "big"), "sha1").digest()
+    o = mac[-1] & 15
+    return f"{(int.from_bytes(mac[o:o + 4], 'big') & 0x7FFFFFFF) % 1000000:06d}"
+
+
+def totp_match(secret, code, now=None, drift=1):
+    """The time step a code belongs to, or None. One step of slack either way for clocks that are a little off."""
+    step, hit = int((now or time.time()) // 30), None
+    for d in range(-drift, drift + 1):
+        if hmac.compare_digest(totp_at(secret, step + d), code):
+            hit = step + d
+    return hit
+
+
+def tf_clean(code):
+    return re.sub(r"[\s\-]", "", str(code or "")).lower()
+
+
+def _tf_hash(code, salt):
+    return hashlib.pbkdf2_hmac("sha256", code.encode(), bytes.fromhex(salt), 100_000).hex()
+
+
+def tf_new_codes():
+    """(codes to show once, what is stored)"""
+    codes, salt = ["".join(secrets.choice(TF_ABC) for _ in range(10)) for _ in range(TF_CODES)], secrets.token_hex(16)
+    return [f"{c[:5]}-{c[5:]}" for c in codes], {"salt": salt, "codes": [_tf_hash(c, salt) for c in codes]}
+
+
+def tf_check(code):
+    """Checks a code from the app or a backup code, and uses it up. Returns "app", "backup" or None."""
+    code = tf_clean(code)
+    with _file_lock:
+        cfg = load_config()
+        if not tf_on(cfg):
+            return None
+        t = cfg["totp"]
+        if re.fullmatch(r"[0-9]{6}", code):
+            step = totp_match(t["secret"], code)
+            if step is None or step <= int(t.get("last") or 0):       # wrong, or already used
+                return None
+            t["last"] = step
+            how = "app"
+        elif re.fullmatch(rf"[{TF_ABC}]{{10}}", code):
+            h = _tf_hash(code, t["salt"])
+            left = [x for x in t.get("codes") or [] if not hmac.compare_digest(x, h)]
+            if len(left) == len(t.get("codes") or []):
+                return None
+            t["codes"], how = left, "backup"
+        else:
+            return None
+        write_json(CONFIG, cfg, 0o600)
+        return how
+
+
+def tf_try(code, ip):
+    """One attempt, counted before it is checked so many at once can't slip through. None = wrong, "blocked" = wait."""
+    with _tf_lock:
+        _tf_wrong[:] = [x for x in _tf_wrong if time.time() - x < TF_WINDOW]
+        if len(_tf_wrong) >= TF_MAX_WRONG:
+            return "blocked"
+        mark = time.time() + secrets.randbelow(1000) / 1e7
+        _tf_wrong.append(mark)
+        n = len(_tf_wrong)
+    how = tf_check(code)
+    if how:
+        with _tf_lock:
+            _tf_wrong.clear()
+        return how
+    if n == 4:
+        notify("security", "🔐 Wrong login codes", f"Someone at {ip} typed the right password but wrong codes. "
+               "If it wasn't you, change your password: setup.sh → 3.", 5, ["warning"], urgent=True)
+    return None
+
+
+def tf_view(cfg=None):
+    cfg = cfg if cfg is not None else load_config()
+    t = cfg.get("totp") if tf_on(cfg) else {}
+    return {"on": bool(t), "left": len(t.get("codes") or []), "since": t.get("since")}
+
+
+def tf_begin():
+    with _file_lock:
+        if tf_on(load_config()):
+            raise ValueError("Two-factor login is already on")
+    secret = base64.b32encode(secrets.token_bytes(20)).decode()
+    _tf_pending.update(secret=secret, at=time.time())
+    host = re.sub(r"[^A-Za-z0-9 .\-]", "", str(load_services().get("title") or "").replace("’", "")).strip()[:30] or "Dashboard"
+    q = urllib.parse.quote
+    uri = f"otpauth://totp/{q(TF_ISSUER)}:{q(host)}?secret={secret}&issuer={q(TF_ISSUER)}"
+    return {"secret": " ".join(secret[i:i + 4] for i in range(0, 32, 4)), "uri": uri, "qr": qr_rows(uri)}
+
+
+def tf_enable(code):
+    p = dict(_tf_pending)
+    if not p or time.time() - p["at"] > 900:
+        raise ValueError("That took more than 15 minutes. Close the window and start again")
+    code = tf_clean(code)
+    if not re.fullmatch(r"[0-9]{6}", code):
+        raise ValueError("Type the 6 digits from the app")
+    step = totp_match(p["secret"], code)
+    if step is None:
+        far = totp_match(p["secret"], code, drift=40)
+        if far is not None:
+            mins = max(1, round(abs(far - time.time() // 30) / 2))
+            raise ValueError(f"The code is right, but the clocks differ by about {mins} min. Check the time on your phone and on the Proxmox host")
+        raise ValueError("That code is not right. Wait for the next one in the app and try again")
+    codes, stored = tf_new_codes()
+    with _file_lock:
+        cfg = load_config()
+        if tf_on(cfg):
+            raise ValueError("Two-factor login is already on")
+        cfg["totp"] = {"secret": p["secret"], "last": step, "since": int(time.time()), **stored}
+        cfg["session_secret"] = secrets.token_hex(32)              # sessions from before 2FA end now
+        write_json(CONFIG, cfg, 0o600)
+    _tf_pending.clear()
+    return codes
+
+
+def tf_off():
+    with _file_lock:
+        cfg = load_config()
+        was = cfg.pop("totp", None)
+        cfg["session_secret"] = secrets.token_hex(32)
+        write_json(CONFIG, cfg, 0o600)
+    return bool(was)
+
+
+# A small QR code maker (byte mode, error correction M, versions 1-10), so the secret never leaves the dashboard.
+
+_QR_M = {1: (10, [(1, 16)]), 2: (16, [(1, 28)]), 3: (26, [(1, 44)]), 4: (18, [(2, 32)]), 5: (24, [(2, 43)]),
+         6: (16, [(4, 27)]), 7: (18, [(4, 31)]), 8: (22, [(2, 38), (2, 39)]), 9: (22, [(3, 36), (2, 37)]),
+         10: (26, [(4, 43), (1, 44)])}                                            # version: ec per block, [(blocks, data)]
+_QR_ALIGN = {1: [], 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34], 7: [6, 22, 38], 8: [6, 24, 42],
+             9: [6, 26, 46], 10: [6, 28, 50]}
+
+
+def _qr_mul(a, b):
+    r = 0
+    while b:
+        if b & 1:
+            r ^= a
+        a = (a << 1) ^ (0x11D if a & 128 else 0)
+        b >>= 1
+    return r
+
+
+def _qr_ec(data, n):
+    gen, root = [1], 1
+    for _ in range(n):
+        gen = [x ^ _qr_mul(y, root) for x, y in zip(gen + [0], [0] + gen)]
+        root = _qr_mul(root, 2)
+    rem = [0] * n
+    for d in data:
+        f = d ^ rem.pop(0)
+        rem.append(0)
+        rem = [x ^ _qr_mul(g, f) for x, g in zip(rem, gen[1:])]
+    return rem
+
+
+def qr_rows(text):
+    """The QR code as rows of "0"/"1" (without the white border)."""
+    raw = text.encode()
+    for ver, (ecn, groups) in _QR_M.items():
+        cap, lenbits = sum(b * d for b, d in groups), 8 if ver < 10 else 16
+        if 4 + lenbits + 8 * len(raw) <= cap * 8:
+            break
+    else:
+        raise ValueError("Too long for a QR code")
+    bits = "0100" + format(len(raw), f"0{lenbits}b") + "".join(format(b, "08b") for b in raw)
+    bits += "0" * min(4, cap * 8 - len(bits))
+    bits += "0" * (-len(bits) % 8)
+    data = [int(bits[i:i + 8], 2) for i in range(0, len(bits), 8)]
+    data += [(0xEC, 0x11)[i % 2] for i in range(cap - len(data))]
+    blocks, k = [], 0
+    for n, d in groups:
+        for _ in range(n):
+            blocks.append(data[k:k + d]); k += d
+    ecs = [_qr_ec(b, ecn) for b in blocks]
+    words = [b[i] for i in range(max(map(len, blocks))) for b in blocks if i < len(b)] + [e[i] for i in range(ecn) for e in ecs]
+    stream = "".join(format(w, "08b") for w in words)
+    size = 17 + 4 * ver
+    m, fixed = [[0] * size for _ in range(size)], [[False] * size for _ in range(size)]
+    def put(r, c, v):
+        if 0 <= r < size and 0 <= c < size:
+            m[r][c], fixed[r][c] = int(v), True
+    for r0, c0 in ((0, 0), (0, size - 7), (size - 7, 0)):                         # the three big corners
+        for r in range(-1, 8):
+            for c in range(-1, 8):
+                put(r0 + r, c0 + c, max(abs(r - 3), abs(c - 3)) in (0, 1, 3))
+    al = _QR_ALIGN[ver]
+    for r0 in al:
+        for c0 in al:
+            if (r0, c0) not in ((6, 6), (6, size - 7), (size - 7, 6)):
+                for r in range(-2, 3):
+                    for c in range(-2, 3):
+                        put(r0 + r, c0 + c, max(abs(r), abs(c)) != 1)
+    for i in range(8, size - 8):
+        put(6, i, i % 2 == 0); put(i, 6, i % 2 == 0)
+    def fmt(mask):
+        v = mask                                                                  # level M = 00
+        rem = v << 10
+        for i in range(4, -1, -1):
+            if rem >> (i + 10) & 1:
+                rem ^= 0x537 << i
+        b = ((v << 10) | rem) ^ 0x5412
+        bit = [b >> i & 1 for i in range(15)]
+        for i in range(6):
+            put(i, 8, bit[i])
+        put(7, 8, bit[6]); put(8, 8, bit[7]); put(8, 7, bit[8])
+        for i in range(9, 15):
+            put(8, 14 - i, bit[i])
+        for i in range(8):
+            put(8, size - 1 - i, bit[i])
+        for i in range(8, 15):
+            put(size - 15 + i, 8, bit[i])
+        put(size - 8, 8, 1)
+    fmt(0)
+    if ver >= 7:
+        rem = ver << 12
+        for i in range(5, -1, -1):
+            if rem >> (i + 12) & 1:
+                rem ^= 0x1F25 << i
+        b = (ver << 12) | rem
+        for i in range(18):
+            put(i // 3, size - 11 + i % 3, b >> i & 1); put(size - 11 + i % 3, i // 3, b >> i & 1)
+    pos, up, c = [], True, size - 1
+    while c > 0:
+        if c == 6:
+            c -= 1
+        for r in (range(size - 1, -1, -1) if up else range(size)):
+            pos += [(r, x) for x in (c, c - 1) if not fixed[r][x]]
+        up, c = not up, c - 2
+    for (r, c), v in zip(pos, stream + "0" * 7):
+        m[r][c] = int(v)
+    rules = [lambda r, c: (r + c) % 2, lambda r, c: r % 2, lambda r, c: c % 3, lambda r, c: (r + c) % 3,
+             lambda r, c: (r // 2 + c // 3) % 2, lambda r, c: r * c % 2 + r * c % 3,
+             lambda r, c: (r * c % 2 + r * c % 3) % 2, lambda r, c: ((r + c) % 2 + r * c % 3) % 2]
+    def score(g):
+        s = 0
+        for lines in (g, list(zip(*g))):
+            for ln in lines:
+                t = "".join(map(str, ln))
+                s += sum(len(x) - 2 for x in re.findall(r"0{5,}|1{5,}", t))
+                s += 40 * (len(re.findall(r"(?=00001011101|10111010000)", t)))
+        s += 3 * sum(g[r][c] == g[r][c + 1] == g[r + 1][c] == g[r + 1][c + 1] for r in range(size - 1) for c in range(size - 1))
+        return s + 10 * int(abs(sum(map(sum, g)) * 20 / size / size - 10))
+    best, base = None, [row[:] for row in m]
+    for i, rule in enumerate(rules):
+        for r, c in pos:
+            m[r][c] = base[r][c] ^ (rule(r, c) == 0)
+        fmt(i)
+        s = score(m)
+        if best is None or s < best[0]:
+            best = (s, ["".join(map(str, row)) for row in m])
+    return best[1]
 
 
 # ---------------------------------------------------------------- services
@@ -2726,9 +3010,9 @@ def ntfy_send(n, msg):
 
 
 def notify(kind, title, body, prio=3, tags=(), urgent=False):
-    """Queues a message. kind is one of NOTIFY_EVENTS; urgent ones ignore quiet hours."""
+    """Queues a message. kind is one of NOTIFY_EVENTS, or "security" (always sent when messages are on); urgent ones ignore quiet hours."""
     n = ntfy_cfg()
-    if not (n["on"] and n["topic"] and n["events"].get(kind)):
+    if not (n["on"] and n["topic"] and (kind == "security" or n["events"].get(kind))):
         return
     with _nt_lock:
         _nt["queue"].append({"title": title, "body": body, "prio": prio, "tags": list(tags),
@@ -4477,6 +4761,11 @@ class Handler(SimpleHTTPRequestHandler):
             raise ValueError("Invalid data")
         return body
 
+    def _session_cookie(self, cfg, keep=True):
+        secs = SESSION_DAYS * 86400 if keep else SESSION_SHORT
+        return (f"{COOKIE}={make_session(cfg, secs)}; Path=/; HttpOnly; SameSite=Strict"
+                f"{f'; Max-Age={secs}' if keep else ''}{self._cookie_flags()}")
+
     def _authed(self):
         cfg = load_config()
         if not cfg.get("password_hash"):
@@ -4556,6 +4845,10 @@ class Handler(SimpleHTTPRequestHandler):
                 if not self._authed():
                     return self._json({"error": "You need to log in"}, 401)
                 return self._json(job_view(int(q.get("since", 0) or 0)))
+            if path == "/api/2fa":
+                if not self._authed():
+                    return self._json({"error": "You need to log in"}, 401)
+                return self._json(tf_view(cfg))
             if path == "/api/notify":
                 if not self._authed():
                     return self._json({"error": "You need to log in"}, 401)
@@ -4684,15 +4977,25 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/login":
                 if self.headers.get("X-Requested-With") != "dashboard":
                     return self._json({"error": "Rejected"}, 403)
-                pw = str(self._body(4096).get("password", ""))
+                body = self._body(4096)
+                pw = str(body.get("password", ""))
                 if not login_attempt(ip):
                     return self._json({"error": "Too many attempts. Wait a minute."}, 429)
                 cfg = load_config()
                 if cfg.get("password_hash") and check_password(pw, cfg["password_hash"]):
+                    keep = True
+                    if tf_on(cfg):
+                        if not body.get("code"):                   # the attempt stays counted: no reset before the code is right too
+                            return self._json({"ok": False, "need2fa": True})
+                        how = tf_try(body.get("code"), ip)
+                        if how == "blocked":
+                            return self._json({"error": "Too many wrong codes. Wait 15 minutes, or turn two-factor login off with setup.sh"}, 429)
+                        if not how:
+                            time.sleep(0.8)
+                            return self._json({"error": "Wrong code. Each code works only once, so wait for the next one"}, 401)
+                        keep = bool(body.get("keep"))
                     login_ok(ip)
-                    cookie = (f"{COOKIE}={make_session(cfg)}; Path=/; HttpOnly; SameSite=Strict; "
-                              f"Max-Age={SESSION_DAYS * 86400}{self._cookie_flags()}")
-                    return self._json({"ok": True}, cookie=cookie)
+                    return self._json({"ok": True}, cookie=self._session_cookie(cfg, keep))
                 time.sleep(0.8)
                 return self._json({"error": "Wrong password"}, 401)
             if path == "/api/logout":
@@ -4798,6 +5101,45 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._json({"error": f"No answer from {host}: {exc}"}, 502)
                 except LookupError as exc:
                     return self._json({"error": f"{host} answered with an SNMP error ({exc})"}, 502)
+            if path == "/api/2fa":
+                act = body.get("action")
+                if act in ("begin", "disable", "codes"):           # being logged in is not enough: prove it is you
+                    if not login_attempt(ip):
+                        return self._json({"error": "Too many attempts. Wait a minute."}, 429)
+                    if not check_password(str(body.get("password") or ""), load_config().get("password_hash")):
+                        time.sleep(0.8)
+                        return self._json({"error": "Wrong password"}, 403)
+                    if act != "begin":
+                        how = tf_try(body.get("code"), ip)
+                        if how == "blocked":
+                            return self._json({"error": "Too many wrong codes. Wait 15 minutes"}, 429)
+                        if not how:
+                            return self._json({"error": "Wrong code. Each code works only once, so wait for the next one"}, 403)
+                    login_ok(ip)
+                if act == "begin":
+                    return self._json({"ok": True, **tf_begin()})
+                if act == "enable":
+                    codes = tf_enable(body.get("code"))
+                    return self._json({"ok": True, "codes": codes}, cookie=self._session_cookie(load_config()))
+                if act == "disable":
+                    tf_off()
+                    return self._json({"ok": True}, cookie=self._session_cookie(load_config()))
+                if act == "codes":
+                    codes, stored = tf_new_codes()
+                    with _file_lock:
+                        cfg = load_config()
+                        if not tf_on(cfg):
+                            raise ValueError("Two-factor login is off")
+                        cfg["totp"].update(stored)
+                        write_json(CONFIG, cfg, 0o600)
+                    return self._json({"ok": True, "codes": codes})
+                if act == "logoutall":
+                    with _file_lock:
+                        cfg = load_config()
+                        cfg["session_secret"] = secrets.token_hex(32)
+                        write_json(CONFIG, cfg, 0o600)
+                    return self._json({"ok": True}, cookie=self._session_cookie(cfg))
+                return self._json({"error": "Unknown action"}, 400)
             if path == "/api/pbs/test":
                 host, tok = str(body.get("host") or "").strip(), str(body.get("token") or "").strip()
                 sec, fp = str(body.get("secret") or "").strip(), str(body.get("fp") or "").strip()
@@ -4955,6 +5297,7 @@ def main():
     ap.add_argument("--validate", metavar="FILE", help="validate a services.json")
     ap.add_argument("--pve-connect", action="store_true", help="connect to Proxmox (reads from stdin)")
     ap.add_argument("--https-off", action="store_true", help="turn HTTPS off (if you are locked out)")
+    ap.add_argument("--2fa-off", dest="tf_off", action="store_true", help="turn two-factor login off (lost phone and backup codes)")
     ap.add_argument("--test-channel", choices=["on", "off"], help=argparse.SUPPRESS)   # maintainer only
     args = ap.parse_args()
 
@@ -4968,6 +5311,9 @@ def main():
         with _file_lock:
             cfg = load_config(); cfg["test_channel"] = args.test_channel == "on"; write_json(CONFIG, cfg, 0o600)
         print("Test channel " + args.test_channel + ". Restart the dashboard: systemctl restart homelab-dashboard")
+        return
+    if args.tf_off:
+        print("Two-factor login is off. Log in with your password" if tf_off() else "Two-factor login was not on")
         return
     if args.https_off:
         with _file_lock:

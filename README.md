@@ -64,8 +64,8 @@ A **🧹 removable** chip when `apt autoremove` would free old kernels or librar
 ### ⏻ Turn your NAS on
 A NAS that is off gets a green **Turn on** button (Wake-on-LAN). The MAC address is found by itself while the NAS is on. Switch WOL on in the NAS once. Services, containers and VMs don't get it: they are not machines you can wake.
 
-### 🔒 HTTPS in a few clicks
-Optional. Its own certificate, trusted once per device. Plain `http://` keeps working until your device trusts it, so you can't lock yourself out.
+### 🔒 HTTPS and two-factor login
+Optional. Its own certificate, trusted once per device. You can't lock yourself out. Add **two-factor login** (2FA) with an app on your phone and backup codes.
 
 ### 🚀 Self-updating, with what's new
 Updates itself from GitHub at night, with automatic rollback. A glowing **New version** button shows the release notes, and after an update you are greeted with them.
@@ -380,6 +380,8 @@ You get a menu:
   2) Connect to Proxmox (API token)
   3) Change password
   4) Status
+  5) Turn off HTTPS (if the page won't open)
+  6) Turn off two-factor login (lost phone and backup codes)
   q) Quit
 ```
 
@@ -584,6 +586,7 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 | **Proxmox certificate** | Fingerprint pinned at setup. On mismatch the token is never sent. |
 | **Viewing** | Open on your LAN by default (read-only: status and numbers). Turn on **Page settings → Require login to view the page** and visitors only see a login box. |
 | **Editing, updates, reboots** | Login required. Password hashed with PBKDF2. HttpOnly session cookie with `SameSite=Strict`, a required CSRF header on every change, and max 5 login attempts per minute. |
+| **Two-factor login** | Optional, off by default. Standard 6-digit codes (TOTP); each code works once. 10 single-use backup codes, stored only as hashes. After 10 wrong codes in 15 minutes no codes are accepted, and you get a message on your phone if notifications are on. The QR code is drawn by the dashboard itself, so the secret is never sent to another website. |
 | **Reaching guests** | Only guests **you** set up. The key is locked to one script (`command=`), one source IP (`from=`) and no extras (`restrict`). |
 | **What runs on guests** | 9 fixed commands. No shell, no arbitrary commands, no file transfer. |
 | **Code on guests** | Script updates come only from GitHub at an exact release tag, never from the dashboard. |
@@ -603,7 +606,7 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 > [!CAUTION]
 > **Worst case, honestly:** if someone took over the dashboard container, they could *read* status from Proxmox, and *run apt upgrade or reboot* on the guests you set up. They could **not** get a shell on a guest, install their own code, change Proxmox, or touch the host.
 >
-> Don’t expose the dashboard to the internet. Use it on your LAN or through your VPN (WireGuard etc.).
+> **Don’t open the dashboard to the internet**, not even with two-factor login: it can update and restart your machines. Use it on your LAN or through a VPN (WireGuard, Tailscale …). Then nobody outside can even see the login page. If you do it anyway, use HTTPS, **Require login to view the page** and two-factor login, all three.
 
 <br>
 
@@ -643,6 +646,25 @@ Every hour, after every update run, and when you press <i>Check for updates now<
 <summary><b>What happens if a machine is off during an update?</b></summary>
 <br>
 Stopped machines are skipped, and a machine that can’t be reached fails with “could not connect (SSH)”. Either way, the others continue, and the summary tells you what happened.
+</details>
+
+<details>
+<summary><b>How do I turn on two-factor login (2FA)?</b></summary>
+<br>
+
+Log in → **Edit → Page settings → Two-factor login → Set up…**
+
+1. Type your dashboard password.
+2. Scan the QR code with an authenticator app: Apple Passwords, Google Authenticator, 1Password, Bitwarden …
+3. Type the 6 digits the app shows. Nothing is switched on before that code is right.
+4. **Save the 10 backup codes** somewhere other than the phone. Each works once.
+
+From now on you log in with password and code. Tick **Keep me logged in on this device for 30 days** on your own devices; otherwise you are logged out after 12 hours.
+
+- **New phone:** turn it off in the same place and set it up again.
+- **Lost the phone:** log in with a backup code.
+- **Lost both:** in the dashboard container, run `bash /opt/homelab-dashboard/setup.sh` and choose **6**. This can't be done from the web page.
+- **The code is always wrong:** the clocks differ. Check the time on the phone and on the Proxmox host.
 </details>
 
 <details>

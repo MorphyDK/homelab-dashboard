@@ -264,6 +264,12 @@
   .row2{display:grid;grid-template-columns:1fr 120px;gap:12px}
   .iconrow{display:flex;gap:12px;align-items:center}
   .iconrow input{flex:1}
+  .tfcode{font-family:var(--mono);font-size:20px!important;letter-spacing:.14em;text-align:center}
+  .tfkeep{margin:0 0 12px;font-size:14px;text-align:left} .tflink{background:none;border:0;padding:0;margin:0 0 14px;color:var(--accent);font:inherit;font-size:13.5px;cursor:pointer}
+  .tfqr{display:block;width:210px;height:210px;margin:6px auto 12px;background:#fff;border-radius:12px;padding:12px;box-sizing:border-box}
+  .tfsec{font-family:var(--mono);font-size:13px;user-select:all;overflow-wrap:anywhere;text-align:center;margin:6px 0 0}
+  .tfcodes{display:grid;grid-template-columns:1fr 1fr;gap:8px 18px;font-family:var(--mono);font-size:15px;padding:16px;border:1px solid var(--line);border-radius:12px;margin:0 0 12px;text-align:center;user-select:all}
+  .lockcard .field{text-align:left;margin-bottom:0} .lockcard .tfkeep input{width:42px;height:24px;margin:0;border:0;border-radius:24px;background:rgba(var(--ink),.12)} .lockcard .tfkeep input:checked{background:var(--accent)}
   .formerr{display:none;margin:4px 0 14px;padding:10px 12px;border-radius:10px;background:rgba(248,113,113,.1);color:var(--bad-t);font-size:13.5px}
   .formerr.show{display:block}
   .dlg .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:20px}
@@ -826,6 +832,10 @@
   <h1 id="lockTitle">Homelab</h1>
   <p>🔒 This dashboard is private.<br>Log in to see it.</p>
   <input id="lockPw" type="password" autocomplete="current-password" placeholder="Password" required>
+  <div class="tfstep hide" id="lkTf">
+    <div class="field"><label for="lkCode" id="lkCodeLbl">Code from your app</label><input id="lkCode" class="tfcode" inputmode="numeric" autocomplete="one-time-code" maxlength="14" spellcheck="false" autocapitalize="off" placeholder="123 456"></div>
+    <label class="switch tfkeep"><input type="checkbox" id="lkKeep"> Keep me logged in on this device for 30 days</label>
+    <button type="button" class="tflink" id="lkAlt">Use a backup code instead</button></div>
   <div class="formerr" id="lockErr"></div>
   <button class="btn primary">Log in</button>
 </form></div>
@@ -896,6 +906,10 @@
   <h3>Log in</h3>
   <p class="lead">Log in to edit and run updates.<br>Anyone on your home network can view the page without logging in.</p>
   <div class="field"><label for="lpw">Password</label><input id="lpw" type="password" autocomplete="current-password" required></div>
+  <div class="tfstep hide" id="lgTf">
+    <div class="field"><label for="lgCode" id="lgCodeLbl">Code from your app</label><input id="lgCode" class="tfcode" inputmode="numeric" autocomplete="one-time-code" maxlength="14" spellcheck="false" autocapitalize="off" placeholder="123 456"></div>
+    <label class="switch tfkeep"><input type="checkbox" id="lgKeep"> Keep me logged in on this device for 30 days</label>
+    <button type="button" class="tflink" id="lgAlt">Use a backup code instead</button></div>
   <div class="formerr" id="loginErr"></div>
   <div class="btns"><button type="button" class="btn sm" data-close>Cancel</button><button class="btn sm primary">Log in</button></div>
 </form></dialog>
@@ -985,6 +999,9 @@
   <div class="field"><label>HTTPS (encrypted connection)</label>
     <div class="tlsrow"><span id="sTlsState" class="tlsst">…</span><button type="button" class="btn sm" id="sTlsBtn">Set up…</button></div>
     <div class="hint">Encrypts everything between your devices and the dashboard, including your password.</div></div>
+  <div class="field"><label>Two-factor login (2FA)</label>
+    <div class="tlsrow"><span id="sTfState" class="tlsst">…</span><button type="button" class="btn sm" id="sTfBtn">Set up…</button></div>
+    <div class="hint">Asks for a code from your phone as well as the password, so a stolen password is not enough.</div></div>
   <div class="field"><label>Phone notifications</label>
     <div class="tlsrow"><span id="sNtState" class="tlsst">…</span><button type="button" class="btn sm" id="sNtBtn">Set up…</button></div>
     <div class="hint">A message on your phone when something goes down, the power goes or updates are waiting.</div></div>
@@ -999,6 +1016,14 @@
   <div id="tlsBody"></div>
   <div class="formerr" id="tlsErr"></div>
   <div class="btns"><button class="btn sm" value="close">Close</button></div>
+</form></dialog>
+
+<!-- two-factor login -->
+<dialog id="dlgTf"><form class="dlg" id="tfForm" novalidate>
+  <h3>🔐 Two-factor login</h3>
+  <div id="tfBody"></div>
+  <div class="formerr" id="tfErr"></div>
+  <div class="btns" id="tfBtns"></div>
 </form></dialog>
 
 <!-- phone notifications -->
@@ -1160,6 +1185,74 @@ async function tlsStateLine(){
 }
 /* ================================================================ phone notifications (ntfy) */
 const NT_EV = {services:"ntEvServices", ups:"ntEvUps", proxmox:"ntEvProxmox", updates:"ntEvUpdates"};
+/* ================================================================ two-factor login: set-up and management */
+async function tfStateLine(){
+  const el = $("#sTfState"); el.className = "tlsst"; el.textContent = "…";
+  try { const t = await api("api/2fa"); el.textContent = t.on ? `On · ${t.left} backup code${t.left === 1 ? "" : "s"} left` : "Off";
+    el.classList.toggle("on", t.on && t.left > 2); el.classList.toggle("bad", t.on && t.left <= 2); $("#sTfBtn").textContent = t.on ? "Manage…" : "Set up…"; } catch { el.textContent = "Unknown"; }
+}
+const tfErr = m => { const e = $("#tfErr"); e.textContent = m || ""; e.classList.toggle("show", !!m); };
+let tfNext = null, tfLock = false;
+function tfShow(html, buttons, next){           /* buttons: [text, primary?, handler | "submit"] */
+  tfErr(""); $("#tfBody").innerHTML = html; tfNext = next || null;
+  const box = $("#tfBtns"); box.innerHTML = "";
+  for (const [text, primary, fn] of buttons){ const b = document.createElement("button"); b.className = "btn sm" + (primary ? " primary" : ""); b.textContent = text;
+    if (fn === "submit") b.type = "submit"; else { b.type = "button"; b.onclick = fn; } box.appendChild(b); }
+  $("#tfBody").querySelector("input")?.focus();
+}
+const tfClose = () => { tfLock = false; $("#dlgTf").close(); tfStateLine(); };
+$("#dlgTf").addEventListener("cancel", e => { if (tfLock) e.preventDefault(); });   /* Esc must not throw the backup codes away */
+$("#tfForm").onsubmit = async e => { e.preventDefault(); if (!tfNext) return; const fn = tfNext, b = $("#tfBtns [type=submit]"); if (b?.disabled) return;
+  if (b) b.disabled = true; tfErr(""); try { await fn(); } catch (x){ tfErr(x.message); } if (b?.isConnected) b.disabled = false; };
+const tfPost = body => api("api/2fa", {method:"POST", body});
+const tfQr = rows => { const n = rows.length; let d = ""; rows.forEach((r, y) => [...r].forEach((c, x) => { if (c === "1") d += `M${x} ${y}h1v1h-1z`; }));
+  return `<svg class="tfqr" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" role="img" aria-label="QR code"><path d="${d}" fill="#000"/></svg>`; };
+const tfProof = `<div class="field"><label for="tfPw">Your dashboard password</label><input id="tfPw" type="password" autocomplete="current-password"></div>
+  <div class="field"><label for="tfC">Code from your app (or a backup code)</label><input id="tfC" class="tfcode" autocomplete="one-time-code" maxlength="14" spellcheck="false" autocapitalize="off"></div>`;
+async function openTf(){
+  let t; try { t = await api("api/2fa"); } catch (x){ return toast(x.message, {bad:true}); }
+  tfLock = false;
+  if (t.on) tfManage(t); else tfIntro();
+  if (!$("#dlgTf").open) $("#dlgTf").showModal();
+}
+function tfIntro(){
+  tfShow(`<p class="lead">You need an app that makes login codes, on your phone. Apple <b>Passwords</b> (built into iPhone), Google Authenticator, 1Password and Bitwarden all work.</p>
+    ${location.protocol === "https:" ? "" : `<div class="note" style="margin-bottom:14px">You are on plain <code>http://</code>. Turn on <b>HTTPS</b> in Page settings first if you can: then nobody on the network can pick up the password or the secret.</div>`}
+    <div class="field"><label for="tfPw">Your dashboard password</label><input id="tfPw" type="password" autocomplete="current-password"><div class="hint">To be sure it is you.</div></div>`,
+    [["Cancel", false, tfClose], ["Next", true, "submit"]], async () => tfScan(await tfPost({action:"begin", password:$("#tfPw").value})));
+}
+function tfScan(d){
+  const phone = /iPhone|iPad|Android/i.test(navigator.userAgent);
+  tfShow(`<p class="lead">Scan this with your app${phone ? ", or open it right here on the phone" : ". On an iPhone, just point the camera at it"}.</p>
+    ${tfQr(d.qr)}${phone ? `<p style="text-align:center;margin:0 0 12px"><a class="btn sm" href="${esc(d.uri)}">Open in my app</a></p>` : ""}
+    <details style="margin-bottom:14px"><summary class="hint" style="cursor:pointer">Can't scan? Type this key instead</summary><div class="tfsec">${esc(d.secret)}</div></details>
+    <div class="field"><label for="tfC">Now type the 6 digits the app shows</label><input id="tfC" class="tfcode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123 456"><div class="hint">Nothing is switched on until this code is right, so you can't lock yourself out.</div></div>`,
+    [["Cancel", false, tfClose], ["Turn on", true, "submit"]], async () => { const r = await tfPost({action:"enable", code:$("#tfC").value}); tfCodes(r.codes, true); });
+}
+function tfCodes(codes, fresh){
+  tfLock = true;
+  tfShow(`<p class="lead">${fresh ? "<b>Two-factor login is on</b> and your other devices have been logged out. " : ""}Save these <b>backup codes</b> somewhere safe, not only on the phone. Each one works once if you lose the phone.</p>
+    <div class="tfcodes">${codes.map(c => `<span>${esc(c)}</span>`).join("")}</div>
+    <div class="tlsrow" style="margin-bottom:14px"><button type="button" class="btn sm" id="tfCopy">Copy</button><button type="button" class="btn sm" id="tfFile">Save as file</button></div>
+    <label class="switch"><input type="checkbox" id="tfOk"> I have saved them. They are never shown again</label>`,
+    [["Done", true, () => { if (!$("#tfOk").checked) return tfErr("Save the codes first and tick the box"); tfClose(); toast("Two-factor login is on"); }]]);
+  const text = `Backup codes for ${S.cfg?.title || "Homelab Dashboard"}\nEach code works once.\n\n${codes.join("\n")}\n`;
+  $("#tfCopy").onclick = async () => { let ok = false; try { await navigator.clipboard.writeText(text); ok = true; } catch {
+      const a = document.createElement("textarea"); a.value = text; $("#tfBody").appendChild(a); a.select(); ok = document.execCommand("copy"); a.remove(); }
+    $("#tfCopy").textContent = ok ? "Copied ✓" : "Select and copy them by hand"; };
+  $("#tfFile").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type:"text/plain"})); a.download = "homelab-dashboard-backup-codes.txt"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+}
+function tfManage(t){
+  tfShow(`<p class="lead"><b>On</b> since ${new Date(t.since * 1000).toLocaleDateString("en-GB", {day:"numeric", month:"long", year:"numeric"})}. You have <b>${t.left}</b> of 10 backup codes left${t.left <= 2 ? ". Make new ones soon" : ""}.</p>
+    <div class="tlsrow" style="flex-wrap:wrap;gap:8px"><button type="button" class="btn sm" id="tfNew">New backup codes…</button><button type="button" class="btn sm" id="tfAll">Log out other devices</button><button type="button" class="btn sm danger" id="tfOffB">Turn off…</button></div>`,
+    [["Close", true, tfClose]]);
+  $("#tfNew").onclick = () => tfShow(`<p class="lead">You get 10 new codes, and the old ones stop working.</p>${tfProof}`, [["Back", false, () => tfManage(t)], ["Make new codes", true, "submit"]],
+    async () => tfCodes((await tfPost({action:"codes", password:$("#tfPw").value, code:$("#tfC").value})).codes, false));
+  $("#tfOffB").onclick = () => tfShow(`<p class="lead">After this, the password alone is enough to log in. Changing phone? Turn it off here and set it up again with the new one.</p>${tfProof}`, [["Back", false, () => tfManage(t)], ["Turn off", true, "submit"]],
+    async () => { await tfPost({action:"disable", password:$("#tfPw").value, code:$("#tfC").value}); tfClose(); toast("Two-factor login is off"); });
+  $("#tfAll").onclick = async () => { try { await tfPost({action:"logoutall"}); toast("All other devices are logged out"); } catch (x){ tfErr(x.message); } };
+}
+$("#sTfBtn").onclick = openTf;
 async function ntStateLine(){
   const el = $("#sNtState"); el.className = "tlsst"; el.textContent = "…";
   try {
@@ -2645,20 +2738,39 @@ function confirmBox(title, text, yes = "Yes"){
 
 /* ================================================================ login */
 let afterLogin = null;
+/* Password first; only when the server asks for it, the code. p = "lg" (dialog) or "lk" (private page) */
+function tfLogin(p, pw, err, done){
+  const box = $(`#${p}Tf`), code = $(`#${p}Code`), alt = $(`#${p}Alt`); let backup = false, busy = false;
+  const mode = b => { backup = b; code.value = ""; code.inputMode = b ? "text" : "numeric"; code.placeholder = b ? "abcde-fghjk" : "123 456";
+    $(`#${p}CodeLbl`).textContent = b ? "Backup code (each works once)" : "Code from your app"; alt.textContent = b ? "Use the code from the app" : "Use a backup code instead"; };
+  const reset = () => { box.classList.add("hide"); pw.closest(".field")?.classList.remove("hide"); pw.classList.remove("hide"); mode(false); $(`#${p}Keep`).checked = false; err.classList.remove("show"); };
+  alt.onclick = () => { mode(!backup); code.focus(); };
+  const go = async () => {
+    if (busy) return; busy = true; err.classList.remove("show");
+    const asked = !box.classList.contains("hide");
+    try {
+      const d = await api("api/login", {method:"POST", body:{password:pw.value, ...(asked ? {code:code.value, keep:$(`#${p}Keep`).checked} : {})}});
+      if (d.need2fa){ box.classList.remove("hide"); (pw.closest(".field") || pw).classList.add("hide"); code.focus();
+        if (asked){ err.textContent = "Type the code"; err.classList.add("show"); } }
+      else await done();
+    } catch (x){ err.textContent = x.message; err.classList.add("show"); if (asked){ code.value = ""; code.focus(); } else pw.select(); }
+    busy = false;
+  };
+  code.oninput = () => { if (!backup && /^\d{6}$/.test(code.value.replace(/\s/g, ""))) go(); };
+  return {go, reset};
+}
+let LG = null;
 function needAuth(fn){
   if (S.me.auth) return fn();
   if (!S.me.hasPassword){ toast("No password has been set. Run setup.sh in the dashboard container.", {bad:true, ms:8000}); return; }
   $("#dlgLogin .lead").innerHTML = S.me.private ? "Log in to edit and run updates." : "Log in to edit and run updates.<br>Anyone on your home network can view the page without logging in.";
-  afterLogin = fn; $("#loginErr").classList.remove("show"); $("#lpw").value = ""; $("#dlgLogin").showModal(); $("#lpw").focus();
+  LG ||= tfLogin("lg", $("#lpw"), $("#loginErr"), async () => {
+    $("#dlgLogin").close(); $("#lpw").value = ""; await loadMe(); toast("You are logged in");
+    const f = afterLogin; afterLogin = null; if (f) f();
+  });
+  LG.reset(); afterLogin = fn; $("#lpw").value = ""; $("#dlgLogin").showModal(); $("#lpw").focus();
 }
-$("#loginForm").onsubmit = async e => {
-  e.preventDefault();
-  try {
-    await api("api/login", {method:"POST", body:{password:$("#lpw").value}});
-    $("#dlgLogin").close(); await loadMe(); toast("You are logged in");
-    const fn = afterLogin; afterLogin = null; if (fn) fn();
-  } catch (err){ const el = $("#loginErr"); el.textContent = err.message; el.classList.add("show"); $("#lpw").select(); }
-};
+$("#loginForm").onsubmit = e => { e.preventDefault(); LG.go(); };
 $("#btnAuth").onclick = async () => {
   if (!S.me.auth) return needAuth(() => {});
   await api("api/logout", {method:"POST", body:{}}).catch(() => {});
@@ -2984,7 +3096,7 @@ $("#ebSettings").onclick = () => {
   renderThemePicker();
   F("sAuto").checked = !!S.ver?.autoUpdate; F("sAuto").disabled = !S.ver?.repo;
   $("#setErr").classList.remove("show"); $("#dlgSettings").showModal();
-  tlsStateLine(); ntStateLine();
+  tlsStateLine(); tfStateLine(); ntStateLine();
 };
 $("#sTlsBtn").onclick = () => openTls();
 $("#setForm").onsubmit = async e => {
@@ -3473,11 +3585,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) poll
     if (S.me.private && !S.me.auth){
       document.body.classList.add("locked");
       $("#lockTitle").textContent = S.me.title || "Homelab"; document.title = S.me.title || "Homelab";
-      $("#lockForm").onsubmit = async e => {
-        e.preventDefault();
-        try { await api("api/login", {method:"POST", body:{password:$("#lockPw").value}}); location.reload(); }
-        catch (err){ const el = $("#lockErr"); el.textContent = err.message; el.classList.add("show"); $("#lockPw").select(); }
-      };
+      const lk = tfLogin("lk", $("#lockPw"), $("#lockErr"), async () => location.reload());
+      $("#lockForm").onsubmit = e => { e.preventDefault(); lk.go(); };
       $("#lockPw").focus();
       return;
     }
