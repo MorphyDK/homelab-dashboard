@@ -659,7 +659,7 @@ Log in → **Edit → Page settings → Two-factor login → Set up…**
 3. Type the 6 digits the app shows. Nothing is switched on before that code is right.
 4. **Save the 10 backup codes** somewhere other than the phone. Each works once.
 
-From now on you log in with password and code. Tick **Keep me logged in on this device for 30 days** on your own devices; otherwise you are logged out after 12 hours.
+From now on you log in with password and code. **Remember this device for 30 days** is on: on that device the password is enough, also after you log out. Switch it off on a computer that isn't yours; then you are logged out after 12 hours. Safari and the app on your home screen count as two devices. **Log out other devices** makes all the others forget it.
 
 - **New phone:** turn it off in the same place and set it up again.
 - **Lost the phone:** log in with a backup code.

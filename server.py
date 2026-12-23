@@ -49,8 +49,9 @@ UPDATE_STATUS = os.path.join(STATE, "update-status.json")
 TCP_TIMEOUT = 1.5
 MAX_BODY = 256 * 1024
 COOKIE = "hd_session"
+DEVICE = "hd_device"            # a remembered device: password only, no code (two-factor login)
 SESSION_DAYS = 30
-SESSION_SHORT = 12 * 3600       # "keep me logged in" not ticked (two-factor login)
+SESSION_SHORT = 12 * 3600       # "remember this device" not ticked (two-factor login)
 
 
 def version():
@@ -265,6 +266,27 @@ def tf_try(code, ip):
         notify("security", "🔐 Wrong login codes", f"Someone at {ip} typed the right password but wrong codes. "
                "If it wasn't you, change your password: setup.sh → 3.", 5, ["warning"], urgent=True)
     return None
+
+
+def tf_device_new():
+    """A signed mark for this device: 30 days without the code. It survives logging out, and is worthless without the password."""
+    with _file_lock:
+        cfg = load_config()
+        if not tf_on(cfg):
+            return ""
+        if not cfg["totp"].get("dev"):
+            cfg["totp"]["dev"] = secrets.token_hex(32)
+            write_json(CONFIG, cfg, 0o600)
+        val = f"{int(time.time()) + SESSION_DAYS * 86400}.{secrets.token_hex(8)}"
+        return f"{val}.{hmac.new(bytes.fromhex(cfg['totp']['dev']), val.encode(), 'sha256').hexdigest()}"
+
+
+def tf_device_ok(cfg, value):
+    key = (cfg.get("totp") or {}).get("dev")
+    m = re.fullmatch(r"(([0-9]{10,11})\.[0-9a-f]{16})\.([0-9a-f]{64})", value or "")
+    if not key or not m or int(m.group(2)) < time.time():
+        return False
+    return hmac.compare_digest(hmac.new(bytes.fromhex(key), m.group(1).encode(), "sha256").hexdigest(), m.group(3))
 
 
 def tf_view(cfg=None):
@@ -4743,8 +4765,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
-        if cookie is not None:
-            self.send_header("Set-Cookie", cookie)
+        for ck in [cookie] if isinstance(cookie, str) else cookie or []:
+            self.send_header("Set-Cookie", ck)
         self.end_headers()
         self.wfile.write(body)
 
@@ -4765,6 +4787,14 @@ class Handler(SimpleHTTPRequestHandler):
         secs = SESSION_DAYS * 86400 if keep else SESSION_SHORT
         return (f"{COOKIE}={make_session(cfg, secs)}; Path=/; HttpOnly; SameSite=Strict"
                 f"{f'; Max-Age={secs}' if keep else ''}{self._cookie_flags()}")
+
+    def _device_cookie(self, on=True):
+        val = tf_device_new() if on else ""
+        return f"{DEVICE}={val}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_DAYS * 86400 if val else 0}{self._cookie_flags()}"
+
+    def _device_ok(self, cfg):
+        jar = http.cookies.SimpleCookie(self.headers.get("Cookie", ""))
+        return DEVICE in jar and tf_device_ok(cfg, jar[DEVICE].value)
 
     def _authed(self):
         cfg = load_config()
@@ -4983,8 +5013,8 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._json({"error": "Too many attempts. Wait a minute."}, 429)
                 cfg = load_config()
                 if cfg.get("password_hash") and check_password(pw, cfg["password_hash"]):
-                    keep = True
-                    if tf_on(cfg):
+                    keep, extra = True, []
+                    if tf_on(cfg) and not (self._device_ok(cfg) and not body.get("code")):
                         if not body.get("code"):                   # the attempt stays counted: no reset before the code is right too
                             return self._json({"ok": False, "need2fa": True})
                         how = tf_try(body.get("code"), ip)
@@ -4994,8 +5024,9 @@ class Handler(SimpleHTTPRequestHandler):
                             time.sleep(0.8)
                             return self._json({"error": "Wrong code. Each code works only once, so wait for the next one"}, 401)
                         keep = bool(body.get("keep"))
+                        extra = [self._device_cookie(keep)]
                     login_ok(ip)
-                    return self._json({"ok": True}, cookie=self._session_cookie(cfg, keep))
+                    return self._json({"ok": True}, cookie=[self._session_cookie(cfg, keep), *extra])
                 time.sleep(0.8)
                 return self._json({"error": "Wrong password"}, 401)
             if path == "/api/logout":
@@ -5120,7 +5151,7 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._json({"ok": True, **tf_begin()})
                 if act == "enable":
                     codes = tf_enable(body.get("code"))
-                    return self._json({"ok": True, "codes": codes}, cookie=self._session_cookie(load_config()))
+                    return self._json({"ok": True, "codes": codes}, cookie=[self._session_cookie(load_config()), self._device_cookie()])
                 if act == "disable":
                     tf_off()
                     return self._json({"ok": True}, cookie=self._session_cookie(load_config()))
@@ -5136,9 +5167,11 @@ class Handler(SimpleHTTPRequestHandler):
                 if act == "logoutall":
                     with _file_lock:
                         cfg = load_config()
+                        was = self._device_ok(cfg)
                         cfg["session_secret"] = secrets.token_hex(32)
+                        (cfg.get("totp") or {}).pop("dev", None)           # remembered devices are forgotten too
                         write_json(CONFIG, cfg, 0o600)
-                    return self._json({"ok": True}, cookie=self._session_cookie(cfg))
+                    return self._json({"ok": True}, cookie=[self._session_cookie(cfg), self._device_cookie(was)])
                 return self._json({"error": "Unknown action"}, 400)
             if path == "/api/pbs/test":
                 host, tok = str(body.get("host") or "").strip(), str(body.get("token") or "").strip()
@@ -5238,6 +5271,7 @@ def cli_set_password():
         cfg = load_config()
         cfg["password_hash"] = hash_password(pw)
         cfg["session_secret"] = secrets.token_hex(32)  # logs everyone out
+        (cfg.get("totp") or {}).pop("dev", None)       # and forgets remembered devices
         write_json(CONFIG, cfg, 0o600)
     print("Password saved")
 
