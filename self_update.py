@@ -145,6 +145,29 @@ def healthy(port, want, seconds=20):
     return False
 
 
+def put_back(backup):
+    """Puts the previous version back. Every file is tried, also when one fails."""
+    ok = True
+    for f in FILES:
+        src, dst = os.path.join(backup, f), os.path.join(APP, f)
+        if os.path.exists(src):
+            try:
+                shutil.copy2(src, dst + ".new")
+                os.replace(dst + ".new", dst)
+            except OSError as exc:
+                ok = False
+                print(f"could not put {f} back: {exc}", flush=True)
+    return ok
+
+
+def clear_new():
+    for f in FILES:
+        try:
+            os.unlink(os.path.join(APP, f + ".new"))
+        except OSError:
+            pass
+
+
 def main():
     manual = os.path.lexists(REQ)
     if manual:
@@ -187,6 +210,7 @@ def main():
 
     status("running", f"Downloading {tag}…", to=tag, frm=cur)
     work = tempfile.mkdtemp(prefix="hd-update-")
+    switching, backup = False, ""
     try:
         broot = backup_root()
         backup = os.path.join(broot, f"app-{re.sub(r'[^0-9A-Za-z.]', '', cur)}")
@@ -223,13 +247,17 @@ def main():
         for f in FILES:
             if os.path.exists(os.path.join(APP, f)):
                 shutil.copy2(os.path.join(APP, f), backup)
+        # First place every new file next to the old one (this is where a full disk shows up), then switch them all.
         for f in FILES:
             shutil.copy2(os.path.join(src, f), os.path.join(APP, f + ".new"))
             os.chmod(os.path.join(APP, f + ".new"), 0o755 if f.endswith((".py", ".sh")) else 0o644)
+        switching = True
+        for f in FILES:
             os.replace(os.path.join(APP, f + ".new"), os.path.join(APP, f))
 
         subprocess.run(["systemctl", "restart", "homelab-dashboard"], check=False)
         if healthy(port, new_ver):
+            switching = False                 # it runs: a problem while tidying up below must not undo it
             olds = sorted((d for d in os.listdir(broot) if d.startswith("app-")),
                           key=lambda d: os.path.getmtime(os.path.join(broot, d)))
             for d in olds[:-3]:
@@ -250,13 +278,16 @@ def main():
             return 0
 
         # Roll back
-        for f in FILES:
-            if os.path.exists(os.path.join(backup, f)):
-                shutil.copy2(os.path.join(backup, f), os.path.join(APP, f))
+        switching = False
+        put_back(backup)
         subprocess.run(["systemctl", "restart", "homelab-dashboard"], check=False)
         status("error", f"{new_ver} did not start correctly - rolled back to {cur}", frm=cur)
         return 1
     except Exception as exc:  # noqa: BLE001
+        clear_new()
+        if switching:                         # stopped half way: never leave a mix of old and new files
+            put_back(backup)
+            subprocess.run(["systemctl", "restart", "homelab-dashboard"], check=False)
         status("error", f"Update aborted: {exc}", frm=cur)
         return 1
     finally:

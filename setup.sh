@@ -58,7 +58,10 @@ do_install(){
   step "User and files"
   id dashboard >/dev/null 2>&1 || useradd --system --home-dir "$STATE" --no-create-home --shell /usr/sbin/nologin dashboard
   install -d -m 0755 "$APP"
-  install -d -m 0750 -o dashboard -g dashboard "$STATE" "$STATE/backups"
+  install -d -m 0750 -o dashboard -g dashboard "$STATE"
+  # Everything inside the dashboard's own folder is made as the dashboard user, never as root:
+  # then a link planted in there can't lead root to a file somewhere else.
+  runuser -u dashboard -- mkdir -p -m 0750 "$STATE/backups"
   if [[ "$SRC" != "$APP" ]]; then
     for f in "${FILES[@]}"; do install -m 0644 "$SRC/$f" "$APP/$f.new" && mv -f "$APP/$f.new" "$APP/$f"; done
   fi
@@ -75,9 +78,11 @@ do_install(){
   rm -f "$APP/services.json" "$APP/install.sh"
 
   if [[ ! -f "$STATE/id_ed25519" ]]; then
-    ssh-keygen -q -t ed25519 -N "" -C "homelab-dashboard" -f "$STATE/id_ed25519"
+    runuser -u dashboard -- ssh-keygen -q -t ed25519 -N "" -C "homelab-dashboard" -f "$STATE/id_ed25519" \
+      || { err "Could not create the SSH key"; return 1; }
   fi
-  chown dashboard:dashboard "$STATE/id_ed25519" "$STATE/id_ed25519.pub"; chmod 600 "$STATE/id_ed25519"
+  chown -h dashboard:dashboard "$STATE/id_ed25519" "$STATE/id_ed25519.pub"
+  runuser -u dashboard -- chmod 600 "$STATE/id_ed25519"
   python3 "$APP/server.py" --init-config --port-cfg "$PORT" --github-repo "$REPO" >/dev/null
   # Which repo code may be installed from: root-owned, so the web process can never change it.
   [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || REPO="-"

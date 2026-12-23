@@ -27,6 +27,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -78,18 +79,26 @@ def read_json(path, default):
 
 
 def write_json(path, data, mode=0o600):
-    tmp = f"{path}.tmp{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-        fh.write("\n")
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
-    if os.geteuid() == 0:  # run as root by the installer: hand the file to the dashboard user
+    # A brand-new file with a random name: two writers never share it, and a planted link can't redirect it
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=os.path.dirname(path) or ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+            os.fchmod(fh.fileno(), mode)
+            if os.geteuid() == 0:  # run as root by the installer: hand the file to the dashboard user
+                try:
+                    pw = pwd.getpwnam("dashboard")
+                    os.fchown(fh.fileno(), pw.pw_uid, pw.pw_gid)
+                except KeyError:
+                    pass
+        os.replace(tmp, path)
+    except BaseException:
         try:
-            pw = pwd.getpwnam("dashboard")
-            os.chown(path, pw.pw_uid, pw.pw_gid)
-        except KeyError:
+            os.unlink(tmp)
+        except OSError:
             pass
+        raise
 
 
 def load_config():
@@ -140,17 +149,16 @@ _fails = {}  # ip -> [count, locked_until]
 _fails_lock = threading.Lock()
 
 
-def login_blocked(ip):
+def login_attempt(ip):
+    """Counts the attempt BEFORE the password is checked, so many guesses at once can't slip past the lock.
+    False = locked for a minute."""
+    now = time.time()
     with _fails_lock:
         n, until = _fails.get(ip, (0, 0))
-        return until > time.time()
-
-
-def login_failed(ip):
-    with _fails_lock:
-        n, _ = _fails.get(ip, (0, 0))
-        n += 1
-        _fails[ip] = (n, time.time() + 60 if n >= 5 else 0)
+        if until > now:
+            return False
+        _fails[ip] = (n + 1, now + 60 if n + 1 >= 5 else 0)
+        return True
 
 
 def login_ok(ip):
@@ -638,6 +646,8 @@ def ups_poll_once():
             return key, r
         except (OSError, ValueError, IndexError) as exc:
             return key, {"ok": False, "error": str(exc) or exc.__class__.__name__}
+        except LookupError as exc:                          # the device answered, but with an SNMP error code
+            return key, {"ok": False, "error": f"The device answered with an SNMP error ({exc})"}
     results = {}
     if targets:
         with ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
@@ -1110,14 +1120,15 @@ def uptime_tick(now=None, ok=None, boot=None):
         last, prev_ok, prev_boot = st.get("last"), st.get("ok", True), st.get("boot")
         if last and now > last:
             gap = now - last
-            if gap <= 180:
+            if boot and prev_boot and boot > prev_boot + 60 and last < boot <= now:   # checked first: a restart can be quick
+                off = min(st.pop("downFrom", None) or last, last)
+                _av_add(st, last, boot, "down")                  # the host was off or rebooting
+                _av_add(st, boot, now, "up")
+                _av_outage(st, off, boot, "restart")
+            elif gap <= 180:
                 _av_add(st, last, now, "up" if (prev_ok and ok) else "down")
                 if prev_ok and not ok:
                     st["downFrom"] = last
-            elif boot and prev_boot and boot > prev_boot + 60 and last < boot <= now:
-                _av_add(st, last, boot, "down")                  # the host was off or rebooting
-                _av_add(st, boot, now, "up")
-                _av_outage(st, last, boot, "restart")
             # any other gap: the dashboard itself was not running; leave it out
         if ok and not prev_ok and st.get("downFrom"):
             _av_outage(st, st.pop("downFrom"), now, "no answer")
@@ -1151,17 +1162,19 @@ def _uptime_loop():
             cfg = load_config()
             if pve_ready(cfg):
                 with _px_lock:
-                    data = _px["data"] if time.time() - _px["at"] < 90 and not _px["error"] else None
+                    read_at = _px["at"]
+                    data = _px["data"] if time.time() - read_at < 90 and not _px["error"] else None
                 ok, boot = True, None
                 if data is None:
                     try:
                         data = pve_collect(cfg)
+                        read_at = time.time()
                         with _px_lock:
-                            _px.update(at=time.time(), data=data, error=None)
+                            _px.update(at=read_at, data=data, error=None)
                     except PveError:
                         ok = False
                 if ok and data and data.get("node", {}).get("uptime"):
-                    boot = time.time() - int(data["node"]["uptime"])
+                    boot = read_at - int(data["node"]["uptime"])   # counted from when it was read
                 uptime_tick(ok=ok, boot=boot)
         except Exception as exc:  # noqa: BLE001 - never let this loop die
             print(f"uptime: {exc}", file=sys.stderr, flush=True)
@@ -2224,7 +2237,7 @@ def _fetch_latest(repo, test_channel=False):
             _gh.update(at=time.time(), busy=False)
 
 
-_notes = {"at": 0.0, "key": "", "list": [], "error": None}
+_notes = {"at": 0.0, "key": "", "list": [], "error": None, "failed": 0.0}
 _notes_lock = threading.Lock()
 
 
@@ -2236,11 +2249,15 @@ def release_notes(frm, to):
     if not repo:
         return {"releases": [], "error": "GitHub updates are off"}
     key = f"{repo}|{test}"
-    want = vtuple(to or version())
+    with _gh_lock:
+        known = max(vtuple(_gh["latest"]), vtuple(version()))
+    want = min(vtuple(to or version()), known)       # never ask GitHub about versions nobody has heard of
     with _notes_lock:
+        if not _notes["list"] and _notes["key"] == key and time.time() - _notes["failed"] < 120:
+            return {"releases": [], "error": "Could not reach GitHub"}      # just tried: wait a little
         age = time.time() - _notes["at"]
         fresh = _notes["key"] == key and age < 3600 and _notes["list"]
-        if fresh and age > 60 and want > max(vtuple(r["tag"]) for r in _notes["list"]):
+        if fresh and age > 60 and time.time() - _notes["failed"] > 120 and want > max(vtuple(r["tag"]) for r in _notes["list"]):
             fresh = False                            # a newer release than the cached list knows: ask GitHub again
         rels = list(_notes["list"]) if fresh else None
     if rels is None:
@@ -2260,6 +2277,9 @@ def release_notes(frm, to):
         except Exception:  # noqa: BLE001 - keep what we had, if anything
             with _notes_lock:
                 rels = list(_notes["list"]) if _notes["key"] == key else []
+                _notes.update(key=key, list=rels, failed=time.time())
+                if rels:
+                    _notes["at"] = time.time() - 3480          # keep the old list, try again in 2 minutes
             if not rels:
                 return {"releases": [], "error": "Could not reach GitHub"}
     lo, hi = vtuple(frm or "0.0.0"), vtuple(to or version())
@@ -2268,11 +2288,13 @@ def release_notes(frm, to):
     return {"releases": out[:10], "repo": repo}
 
 
-def version_info(force=False):
+def version_info(force=False, authed=True):
+    """force = "check now". GitHub allows 60 questions an hour, so there is a shortest time between them,
+    longer for visitors who are not logged in."""
     cfg = load_config()
     repo = update_repo(cfg)
     with _gh_lock:
-        if repo and not _gh["busy"] and (force or time.time() - _gh["at"] > 3600):
+        if repo and not _gh["busy"] and time.time() - _gh["at"] > ((15 if authed else 900) if force else 3600):
             _gh["busy"] = True
             threading.Thread(target=_fetch_latest, args=(repo, bool(cfg.get("test_channel"))), daemon=True).start()
         latest, err, pre = _gh["latest"], _gh["error"], _gh["pre"]
@@ -2358,6 +2380,10 @@ def is_quiet(n, ts=None):
     return f <= m < t if f < t else (m >= f or m < t)
 
 
+class NtfyRejected(OSError):
+    """ntfy read this one message and said no: sending the same again will not help."""
+
+
 def ntfy_send(n, msg):
     """One message to ntfy (JSON publishing, so any letters work). Raises OSError when it can't be sent."""
     body = {"topic": n["topic"], "title": msg["title"][:120], "message": msg["body"][:1000],
@@ -2370,7 +2396,7 @@ def ntfy_send(n, msg):
         with urllib.request.urlopen(req, timeout=10) as r:
             r.read(2000)
     except urllib.error.HTTPError as exc:
-        raise OSError(f"ntfy answered {exc.code}") from None
+        raise (NtfyRejected if exc.code in (400, 413, 422) else OSError)(f"ntfy answered {exc.code}") from None
     except (urllib.error.URLError, ValueError, ssl.SSLError) as exc:
         raise OSError(str(getattr(exc, "reason", "") or exc)) from None
 
@@ -2397,6 +2423,13 @@ def _flush(n):
             m["body"] += f"\n(happened at {_now_local(n, msg['at'])[1]})"
         try:
             ntfy_send(n, m)
+        except NtfyRejected as exc:                  # drop only this one, so it never holds up the rest
+            print(f"ntfy rejected a message: {exc}", file=sys.stderr, flush=True)
+            with _nt_lock:
+                _nt["error"] = str(exc)
+                if msg in _nt["queue"]:
+                    _nt["queue"].remove(msg)
+            continue
         except OSError as exc:
             with _nt_lock:
                 _nt["error"] = str(exc)
@@ -4002,6 +4035,7 @@ BIND = {"addr": "0.0.0.0"}
 
 
 class Handler(SimpleHTTPRequestHandler):
+    timeout = 60                              # a visitor who stops talking never holds a connection for good
     server_version = "HomelabDashboard"
     sys_version = ""
 
@@ -4069,12 +4103,18 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _body(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > MAX_BODY:
+    def _body(self, limit=MAX_BODY):
+        size = (self.headers.get("Content-Length") or "0").strip()
+        if not re.fullmatch(r"[0-9]{1,9}", size):     # also stops a negative size, which would read without end
+            raise ValueError("Invalid request")
+        n = int(size)
+        if n > limit:
             raise ValueError("Request too large")
         raw = self.rfile.read(n) if n else b"{}"
-        return json.loads(raw.decode("utf-8"))
+        body = json.loads(raw.decode("utf-8"))
+        if not isinstance(body, dict):
+            raise ValueError("Invalid data")
+        return body
 
     def _authed(self):
         cfg = load_config()
@@ -4147,7 +4187,7 @@ class Handler(SimpleHTTPRequestHandler):
                 px = proxmox()
                 return self._json(px if self._authed() else hide_viewers(px))
             if path == "/api/version":
-                return self._json(version_info(force=q.get("check") == "1"))
+                return self._json(version_info(force=q.get("check") == "1", authed=self._authed()))
             if path == "/api/changes":
                 v = lambda x: x if re.fullmatch(r"v?\d{1,4}\.\d{1,4}\.\d{1,4}", x or "") else ""
                 return self._json(release_notes(v(q.get("from", "")), v(q.get("to", "")) or version()))
@@ -4248,6 +4288,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json({"ok": True, "services": _pihole_flags(_public_services(data, True))})
         except ValueError as exc:
             return self._json({"error": str(exc)}, 400)
+        except (AttributeError, TypeError):
+            return self._json({"error": "Invalid data"}, 400)
+        except OSError as exc:
+            return self._json({"error": f"Could not save: {exc.strerror or exc}"}, 500)
 
     def do_POST(self):
         if self._redirect_https():
@@ -4258,16 +4302,15 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/login":
                 if self.headers.get("X-Requested-With") != "dashboard":
                     return self._json({"error": "Rejected"}, 403)
-                if login_blocked(ip):
+                pw = str(self._body(4096).get("password", ""))
+                if not login_attempt(ip):
                     return self._json({"error": "Too many attempts. Wait a minute."}, 429)
                 cfg = load_config()
-                pw = str(self._body().get("password", ""))
                 if cfg.get("password_hash") and check_password(pw, cfg["password_hash"]):
                     login_ok(ip)
                     cookie = (f"{COOKIE}={make_session(cfg)}; Path=/; HttpOnly; SameSite=Strict; "
                               f"Max-Age={SESSION_DAYS * 86400}{self._cookie_flags()}")
                     return self._json({"ok": True}, cookie=cookie)
-                login_failed(ip)
                 time.sleep(0.8)
                 return self._json({"error": "Wrong password"}, 401)
             if path == "/api/logout":
@@ -4371,6 +4414,8 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._json({"ok": True, "ups": read(host, port, comm, "1" if str(body.get("snmpVer")) == "1" else "2c")})
                 except (OSError, ValueError, IndexError) as exc:
                     return self._json({"error": f"No answer from {host}: {exc}"}, 502)
+                except LookupError as exc:
+                    return self._json({"error": f"{host} answered with an SNMP error ({exc})"}, 502)
             if path == "/api/guests/recheck":
                 recheck_versions(wait=True)
                 return self._json({"ok": True})
