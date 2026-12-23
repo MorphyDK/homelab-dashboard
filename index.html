@@ -2367,7 +2367,8 @@ function bkChip(g){
   const b = g.backup || {}, when = t => ago(t * 1000), to = b.storage ? ` to ${b.storage}` : "";
   const since = S.px.backups.since ? fmtWhen(S.px.backups.since) : "";
   if (st === "fail") return `<span class="pend bk bad" title="${esc(`Backup failed ${when(b.fail.at)}: ${b.fail.msg}` + (b.last ? `\nLast good backup ${when(b.last)}${to}` : "\nNo good backup found"))}">🛡 backup failed</span>`;
-  if (st === "none") return `<span class="pend bk none" title="${esc(`No backup found in the last ${S.px.backups.runs} backup runs${since ? ` (since ${since})` : ""}`)}">🛡 no backup</span>`;
+  if (st === "none") return `<span class="pend bk none" title="${esc(S.px.backups.all ? "No backup found, neither in Proxmox's log nor on the backup server"
+    : `No backup found in the last ${S.px.backups.runs} backup runs${since ? ` (since ${since})` : ""}. There may be an older one: add a Proxmox Backup Server card and the dashboard can see those too.`)}">🛡 ${S.px.backups.all ? "no backup" : "no recent backup"}</span>`;
   const cls = st === "ok" ? "ok" : st === "warn" ? "warn" : "bad";
   return `<span class="pend bk ${cls}" title="${esc(`Last backup ${fmtWhen(b.last)}${to}`)}">🛡 ${when(b.last)}</span>`;
 }

@@ -683,7 +683,7 @@ They need the read-only token to be allowed to read the host's update list and d
 <details>
 <summary><b>Where do the backup chips come from? Can the dashboard start backups?</b></summary>
 <br>
-They come from Proxmox's own backup jobs (<i>Datacenter → Backup</i>): the dashboard reads the logs of the last 40 backup runs with the read-only token, so it works with Proxmox Backup Server and any other backup storage. It cannot start backups — keep scheduling them in Proxmox. <b>Green</b> = backed up recently, <b>amber</b> = getting old, <b>red</b> = much older or failed, <b>grey</b> = no backup found. What counts as "recent" is your choice under <i>Page settings → A backup counts as fresh for</i>: 1 day (default), 2, 7 or 14 days — pick 7 days if you back up weekly.
+They come from Proxmox's own backup jobs (<i>Datacenter → Backup</i>): the dashboard reads the logs of the last 40 backup runs with the read-only token, so it works with Proxmox Backup Server and any other backup storage. With a <a href="#step-9--add-your-proxmox-backup-server-optional">Proxmox Backup Server card</a> it also asks the backup server itself, so older backups are found too. It cannot start backups — keep scheduling them in Proxmox. <b>Green</b> = backed up recently, <b>amber</b> = getting old, <b>red</b> = much older or failed, <b>grey</b> = no backup found. What counts as "recent" is your choice under <i>Page settings → A backup counts as fresh for</i>: 1 day (default), 2, 7 or 14 days — pick 7 days if you back up weekly.
 <br><br>
 <b>Tip:</b> if a container fails in <i>snapshot</i> mode (often because of NFS or other mounts inside the container), make a separate backup job for it with <b>Mode: Stop</b>.
 </details>

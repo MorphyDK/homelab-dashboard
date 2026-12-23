@@ -912,10 +912,13 @@ def _pbs_snaps(c, store):
     except PbsError as exc:
         if exc.why in ("down", "cert", "auth"):
             raise
-    r = {"ok": 0, "bad": 0, "none": 0, "badList": []}
+    r = {"ok": 0, "bad": 0, "none": 0, "badList": [], "guests": {}}      # guests: namespace -> machine id -> newest backup
     for ns in spaces:
         rows = pbs_get(c, f"/admin/datastore/{q(store, safe='')}/snapshots" + (f"?ns={q(ns, safe='')}" if ns else ""), timeout=90) or []
         for s in rows:
+            if s.get("backup-type") in ("ct", "vm") and s.get("size") is not None:     # no size yet = still being written
+                g = r["guests"].setdefault(ns, {})
+                g[str(s.get("backup-id"))] = max(g.get(str(s.get("backup-id")), 0), int(s.get("backup-time") or 0))
             v = (s.get("verification") or {}).get("state")
             r["ok" if v == "ok" else "bad" if v == "failed" else "none"] += 1
             if v == "failed" and len(r["badList"]) < 10:
@@ -926,6 +929,7 @@ def _pbs_snaps(c, store):
 def pbs_read(c, st):
     """One reading. st remembers the slower parts (jobs, verify results) between readings."""
     now = time.time()
+    st["ip"] = _ip_of(c["host"])
     usage = [s for s in pbs_get(c, "/status/datastore-usage") or [] if isinstance(s, dict)]
     def part(name, every, fn):
         """A slower or optional part: kept between readings, and left as it was when it can't be read."""
@@ -984,6 +988,24 @@ def pbs_read(c, st):
             issues.append(f"Cleanup failed ({name})")
     issues += [f["text"] for f in fails]
     return {"ok": True, "kind": "pbs", "version": ver or "", "stores": stores[:12], "fails": fails, "issues": issues[:15]}
+
+
+def pbs_last_backups(storages):
+    """Newest backup of each machine, as the backup server itself has it: {id: (time, storage name)}, or None when no
+    card covers these storages. Only the exact server, datastore and namespace that Proxmox saves to are used, so a
+    machine with the same number on another Proxmox host is never mixed in."""
+    out, covered = {}, False
+    for key, st in list(_pbs["st"].items()):
+        mine = {key.rsplit(":", 1)[0], st.get("ip")} - {"", None}
+        for sto in storages or []:
+            sn = (st.get("snaps") or {}).get(sto["datastore"])
+            if not sn or not mine & set(sto["hosts"]):
+                continue
+            covered = True
+            for gid, at in (sn["guests"].get(sto["ns"]) or {}).items():
+                if at > out.get(gid, (0, ""))[0]:
+                    out[gid] = (at, sto["name"])
+    return out if covered else None
 
 
 def _pbs_targets():
@@ -1479,6 +1501,9 @@ def proxmox():
         bk = _bk["data"]
         if bk and bk["runs"]:
             out["backups"] = {"at": bk["at"], "runs": bk["runs"], "since": bk["since"], "error": _bk.get("err")}
+    on_pbs = pbs_last_backups(bk.get("pbs")) if "backups" in out else None
+    if on_pbs is not None:
+        out["backups"]["all"] = True         # also knows backups older than the last runs in Proxmox's log
     av = uptime_view()
     if av:
         out["avail"] = av
@@ -1499,6 +1524,9 @@ def proxmox():
                     g["uptime"] = own
             if "backups" in out:
                 g["backup"] = clone_json(bk["guests"].get(str(g["id"]), {}))
+                at, where = (on_pbs or {}).get(str(g["id"]), (0, ""))
+                if at > (g["backup"].get("last") or 0):
+                    g["backup"].update(last=at, storage=where)
             ra = (e or {}).get("reboot_at")
             # the guest has rebooted when its uptime is shorter than the time since the flag was set
             g["rebootNeeded"] = bool(ra) and not (g["status"] == "running" and 0 < (g.get("uptime") or 0) < time.time() - ra)
@@ -1562,8 +1590,16 @@ def _collect_backups(cfg, node):
     for u in list(_bk["logs"]):
         if u not in keep:
             del _bk["logs"][u]
+    pbs = []                                 # which backup server storages Proxmox saves to
+    try:
+        for s in pve_get(cfg, "/storage?type=pbs") or []:
+            if s.get("server") and s.get("datastore") and not s.get("disable"):
+                pbs.append({"name": str(s.get("storage")), "datastore": str(s["datastore"]), "ns": str(s.get("namespace") or ""),
+                            "hosts": [h for h in (str(s["server"]), _ip_of(str(s["server"]))) if h]})
+    except PveError:
+        pass                                 # the token may not read it: the task logs are used alone
     return {"at": int(time.time()), "runs": len(tasks), "since": int(tasks[0]["endtime"]) if tasks else None,
-            "guests": guests}
+            "guests": guests, "pbs": pbs}
 
 
 def _refresh_backups(cfg, node):
