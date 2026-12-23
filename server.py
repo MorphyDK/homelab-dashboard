@@ -931,6 +931,10 @@ def pbs_read(c, st):
     now = time.time()
     st["ip"] = _ip_of(c["host"])
     usage = [s for s in pbs_get(c, "/status/datastore-usage") or [] if isinstance(s, dict)]
+    if not usage:                            # an empty list is also what a token WITHOUT access gets: never call that healthy
+        perms = pbs_get(c, "/access/permissions")
+        if not any("Datastore.Audit" in d for d in (perms.values() if isinstance(perms, dict) else []) if isinstance(d, dict)):
+            raise PbsError("perm", "The token has lost its access. Give it the role Audit on path / in the backup server")
     def part(name, every, fn):
         """A slower or optional part: kept between readings, and left as it was when it can't be read."""
         if now - st.get(name + "At", 0) >= every:
@@ -951,6 +955,8 @@ def pbs_read(c, st):
         for t in pbs_get(c, f"/nodes/localhost/tasks?limit=2000&since={int(now) - 7 * 86400}", timeout=60) or []])
     fails = pbs_failed_jobs(tasks)
     seen_verify = max((int(t["endtime"]) for t in tasks or [] if str(t.get("worker_type")).startswith("veri") and t.get("endtime")), default=0)
+    done = [int(t["endtime"]) for t in tasks or [] if t.get("worker_type") == "backup" and t.get("endtime") and t.get("status") == "OK"]
+    seen_backup = max(done, default=0)
     old = st.setdefault("full", set())
     stores, issues = [], []
     for u in sorted(usage, key=lambda x: str(x.get("store"))):
@@ -962,7 +968,8 @@ def pbs_read(c, st):
         total, used = u.get("total") or 0, u.get("used") or 0
         full = u.get("estimated-full-date")
         sn = st.setdefault("snaps", {}).get(name)
-        if not sn or now - sn["at"] >= PBS_SNAPS_EVERY or seen_verify > sn["at"] - 60 and now - sn["at"] >= 120 and seen_verify != sn["seen"]:
+        if not sn or now - sn["at"] >= PBS_SNAPS_EVERY or seen_verify > sn["at"] - 60 and now - sn["at"] >= 120 and seen_verify != sn["seen"] \
+                or seen_backup > sn["at"] - 60 and now - sn["at"] >= 1800:     # new backups: count again, at most every half hour
             try:
                 sn = {**_pbs_snaps(c, name), "at": now, "seen": seen_verify}
                 st["snaps"][name] = sn
@@ -987,7 +994,8 @@ def pbs_read(c, st):
         if gc and _pbs_state_bad(gc["state"]) and not any(f["type"] == "garbage_collection" and f"({name})" in f["text"] for f in fails):
             issues.append(f"Cleanup failed ({name})")
     issues += [f["text"] for f in fails]
-    return {"ok": True, "kind": "pbs", "version": ver or "", "stores": stores[:12], "fails": fails, "issues": issues[:15]}
+    last = max([seen_backup] + [at for sn in st.get("snaps", {}).values() for g in sn["guests"].values() for at in g.values()])
+    return {"ok": True, "kind": "pbs", "version": ver or "", "stores": stores[:12], "fails": fails, "lastBackup": last or None, "issues": issues[:15]}
 
 
 def pbs_last_backups(storages):

@@ -462,6 +462,10 @@
   .sy-vols .nst2{grid-template-columns:22px minmax(70px,auto) minmax(40px,1fr) 38px}
   .sy-vols .nst2 small{grid-column:2/4;margin-top:-6px;font-family:var(--mono);font-size:11px;color:var(--muted)}
   .sy-chips .ubadge{align-self:center}
+  .pbsw .nstore2.sy-vols{display:grid;margin-top:0;align-content:center} .pbsw .nstore2:has(>:only-child){grid-template-columns:1fr}
+  .pbsw .nst2 small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;grid-column:2/-1;margin-top:-4px} .pbsw .nst2 b{max-width:180px}
+  .pbsw .sy-chips{margin-top:0} .pb-bad{color:var(--bad-t)} .pb-warn{color:var(--warn-t)} .pb-ok{color:var(--ok-t)}
+  .pbsw.crit{border-color:rgba(248,113,113,.55)}
   .pbguide{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:0 0 16px}
   .pbguide>summary{cursor:pointer;font-weight:600;font-size:14px} .pbguide[open]>summary{margin-bottom:10px}
   .pbguide .tstep p{margin-bottom:4px} .pbguide code{overflow-wrap:anywhere}
@@ -1651,7 +1655,7 @@ function renderGroups(animate){
     g.items.forEach((it, ii) => {
       if (it.type === "ups" || it.type === "pihole"){ if (S.editing) upsEditCard(it, gi, ii, grid, sec, g); return; }
       if (it.type === "synology") return synCard(it, gi, ii, grid, sec, g);
-      if (it.type === "pbs") return pbsCard(it, gi, ii, grid, sec, g);
+      if (it.type === "pbs") return S.me.pve && !S.editing ? pbsWide(it, g) : pbsCard(it, gi, ii, grid, sec, g);
       if (it.pihole === true && !S.editing) return;   /* shown at the top instead, like the UPS */
       const link = !!it.url && !S.editing;
       const el = document.createElement(link ? "a" : "div");
@@ -1691,7 +1695,7 @@ function renderGroups(animate){
     }
     main.appendChild(sec);
   });
-  placePx(pxs);
+  placePx(pxs); placePbs();
   if (!pxs._fold){ pxs._fold = true; pxs.querySelector(".gtog").innerHTML = CHEV; wireFold(pxs, "px"); }
   else setFold(pxs, "px", !S.editing && foldGet().has("px"), false);
   pxs.querySelector(".gtog").hidden = !!S.editing;
@@ -1875,7 +1879,7 @@ function pbsCard(it, gi, ii, grid, sec, g){
   el.innerHTML = `
     <div class="etools"><button class="ibtn" data-edit title="Edit">${SVG_EDIT}</button><button class="ibtn del" data-del title="Delete">${SVG_DEL}</button></div>
     <div class="top">${iconHTML(it.icon || "proxmox", it.name)}
-      <div class="meta"><div class="name">${esc(it.name)}</div><div class="desc">${esc(it.desc || "")}</div><div class="addr">${esc(pbsKey(it))}</div></div></div>
+      <div class="meta"><div class="name">${esc(it.name)}</div><div class="desc">${esc(it.desc || "")}</div><div class="addr">${esc(pbsKey(it))}${S.me.pve ? " · shown under Proxmox" : ""}</div></div></div>
     <div class="pendrow sy-chips"><span class="ubadge">…</span></div>
     <div class="sy-vols"></div>`;
   glow(el);
@@ -1886,10 +1890,37 @@ function pbsCard(it, gi, ii, grid, sec, g){
   grid.appendChild(el);
   S.cards.push({el, it, key:null, pbs:pbsKey(it), sec, text:`${it.name} ${it.desc || ""} ${it.host} pbs proxmox backup server ${g.name}`.toLowerCase()});
 }
+/* With Proxmox connected the card lies right under the pve card, in the same shape. Edit still shows it in its group. */
+function pbsWide(it, g){
+  const el = document.createElement(it.url ? "a" : "div");
+  el.className = "card node wide full pbsw";
+  if (it.url){ el.href = it.url; el.target = "_blank"; el.rel = "noopener"; }
+  el.innerHTML = `<div class="ncomp has-store">
+    <div class="nhead"><div class="top">${iconHTML(it.icon || "proxmox", it.name)}<div class="meta"><div class="name">${esc(it.name)}</div><div class="desc"></div></div>${it.url ? SVG_GO : ""}</div>
+      <div class="pendrow sy-chips"><span class="ubadge">…</span></div></div>
+    <div class="nstats"></div><div class="nstore2 sy-vols"></div></div>`;
+  glow(el);
+  S.cards.push({el, it, key:null, pbs:pbsKey(it), wide:true, sec:null, text:`${it.name} ${it.desc || ""} ${it.host} pbs proxmox backup server ${g.name}`.toLowerCase()});
+}
+function placePbs(){
+  const grid = $("#pxCards"), wide = S.cards.filter(c => c.wide).map(c => c.el);
+  grid.querySelectorAll(".pbsw").forEach(el => { if (!wide.includes(el)) el.remove(); });
+  let after = S.pxCards.get("node")?.el || null;
+  if (after && after.parentNode !== grid) after = null;
+  for (const el of wide){
+    const spot = after ? after.nextElementSibling : grid.firstElementChild;
+    if (spot !== el) grid.insertBefore(el, spot);           /* only moved when needed, so hovering is never interrupted */
+    after = el;
+  }
+}
 function pbsFull(t){                      /* PBS's own estimate of when the datastore is full */
   const days = t ? (t - Date.now() / 1000) / 86400 : 0;
   if (days <= 0 || days > 730) return "";
   return days < 14 ? `full in ~${Math.max(1, Math.round(days))} days` : days < 60 ? `full in ~${Math.round(days / 7)} weeks` : `full in ~${Math.round(days / 30.4)} mo.`;
+}
+function fmtNext(t){                      /* "05:00" (today), "Sat", "3 Jan" */
+  const d = new Date(t * 1000), days = (t - Date.now() / 1000) / 86400, hm = d.toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"});
+  return new Date().toDateString() === d.toDateString() ? hm : days < 6 ? d.toLocaleDateString("en-GB", {weekday:"short"}) : d.toLocaleDateString("en-GB", {day:"numeric", month:"short"});
 }
 function applyPbs(record){
   S.pbsPrev ||= {};
@@ -1903,7 +1934,7 @@ function applyPbs(record){
         auth:["CHECK", "The token is not accepted"], perm:["CHECK", "The token needs the role Audit"]})[r.why] || ["CHECK", "Unexpected answer"];
       el.classList.toggle("down", r.why !== "setup");
       q(".sy-chips").innerHTML = `<span class="ubadge ${r.why === "setup" ? "" : "bad"}">${badge}</span>` + chip(r.why === "setup" ? "" : "sec", text, r.error);
-      q(".sy-vols").innerHTML = ""; return;
+      q(".sy-vols").innerHTML = ""; if (c.wide){ q(".nstats").innerHTML = ""; q(".desc").textContent = c.it.desc || pbsKey(c.it); } return;
     }
     const lvl = r.issues.length ? "bad" : "ok", st = r.stores.filter(x => !x.error);
     el.classList.toggle("crit", lvl === "bad");
@@ -1930,7 +1961,20 @@ function applyPbs(record){
       gc = failed.length ? chip("sec", "✗ cleanup failed", tip) : never.length ? chip("warn", "cleanup not planned", tip) : last ? chip(late ? "warn" : "ok", `${late ? "" : "✓ "}cleanup ${when(last)}`, tip) : chip("", "cleanup planned", tip);
     }
     const jobs = r.fails.filter(f => f.type !== "garbage_collection" || !gc.includes("✗"));
-    q(".sy-chips").innerHTML = [`<span class="ubadge ${lvl}" title="${esc(r.issues.join("\n") || "Everything reports normal")}">${lvl === "bad" ? "ATTENTION" : "HEALTHY"}</span>`,
+    const badge = `<span class="ubadge ${lvl}" title="${esc(r.issues.join("\n") || "Everything reports normal")}">${lvl === "bad" ? "ATTENTION" : "HEALTHY"}</span>`;
+    if (c.wide){
+      const tip = h => new DOMParser().parseFromString(h || "<i></i>", "text/html").body.firstElementChild.title;
+      const stat = (k, v, small, tipText, cls, pct) => `<div class="ns" title="${esc(tipText || "")}"><div class="nsr"><span>${k}</span><b class="${cls ? "pb-" + cls : ""}">${esc(v)}</b><small>${esc(small)}</small></div>${pct != null ? `<div class="stbar thin"><i style="--v:${pct.toFixed(1)}%"></i></div>` : ""}</div>`;
+      const runs = gcs.map(x => x.gc.at).filter(Boolean), next = gcs.map(x => x.gc.next).filter(Boolean), gcCls = /pend sec/.test(gc) ? "bad" : /pend warn/.test(gc) ? "warn" : "";
+      q(".desc").textContent = [r.version ? `PBS ${r.version}` : "", c.it.desc].filter(Boolean).join(" · ");
+      const probs = r.issues.slice(0, 3).map(x => chip("sec", x, r.fails.filter(f => f.text === x).map(f => `${fmtWhen(f.at)}: ${f.msg}`)[0] || (/damaged/.test(x) ? vTip : x)));
+      q(".sy-chips").innerHTML = badge + probs.join("") + (r.issues.length > 3 ? chip("sec", `+${r.issues.length - 3} more`, r.issues.slice(3).join("\n")) : "");
+      q(".nstats").innerHTML =
+        stat("Verified", !known ? "…" : all ? `${Math.floor(ok / all * 100)}%` : "–", !known ? "" : !all ? "no backups yet" : bad ? `${bad} damaged` : `${ok} of ${all}`, vTip + (job ? "" : noJob), bad ? "bad" : known && all && !job ? "warn" : "", known && all ? ok / all * 100 : 0)
+        + stat("Newest", r.lastBackup ? when(r.lastBackup) : "–", "backup", r.lastBackup ? `Newest good backup: ${fmtWhen(r.lastBackup)}` : "No backups yet", "")
+        + stat("Cleanup", gcCls === "bad" ? "failed" : runs.length ? when(Math.min(...runs)) : "–", next.length ? `next ${fmtNext(Math.min(...next))}` : gcs.length ? "no schedule" : "", tip(gc), gcCls)
+        + stat("Jobs", r.fails.length ? `${r.fails.length} failed` : "✓ OK", "7 days", r.fails.map(f => `${f.text} · ${fmtWhen(f.at)}: ${f.msg}`).join("\n") || "Backup, verify, sync and prune: the latest run of each went well", r.fails.length ? "bad" : "ok");
+    } else q(".sy-chips").innerHTML = [badge,
       r.version ? chip("", `PBS ${r.version}`, "Proxmox Backup Server version") : "", ver, gc,
       ...jobs.slice(0, 3).map(f => chip("sec", f.text, `${fmtWhen(f.at)}: ${f.msg}`)), jobs.length > 3 ? chip("sec", `+${jobs.length - 3} more`, jobs.slice(3).map(f => f.text).join("\n")) : ""].join("");
     q(".sy-vols").innerHTML = r.stores.map(x => {
@@ -2172,7 +2216,8 @@ function availLine(a){
   return `<span class="avail ${lv}" title="${esc(tip)}">${txt}</span> · ${a.days}d`;
 }
 
-function renderPx(){
+function renderPx(){ drawPx(); placePbs(); }
+function drawPx(){
   const px = S.px, sec = $("#pxSection"), grid = $("#pxCards");
   if (!px || !px.configured){
     sec.classList.toggle("hidden", !(S.me.auth && px && !px.configured));
@@ -2541,6 +2586,7 @@ function filter(select = true){
   document.querySelectorAll("#groups section[data-gi]").forEach(sec => sec.classList.toggle("hidden", !S.editing && !S.cards.some(c => c.sec === sec && !c.el.classList.contains("hidden"))));
   let pxShown = 0;
   for (const [, c] of S.pxCards){ const ok = !words.length || words.every(w => (c.el.dataset.text || "").includes(w)); c.el.classList.toggle("hidden", !ok); if (ok) pxShown++; }
+  pxShown += S.cards.filter(c => c.wide && !c.el.classList.contains("hidden")).length;
   if (downOnly) $("#pxSection").classList.add("hidden");
   else if (S.pxCards.size && words.length) $("#pxSection").classList.toggle("hidden", !pxShown);
   else if (S.px?.configured) $("#pxSection").classList.remove("hidden");

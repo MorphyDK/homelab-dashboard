@@ -507,12 +507,14 @@ The guide is also in the card's own window, so you can follow it there.
 3. In the dashboard: **Edit → + Add card → Type: Proxmox Backup Server**, or open the card you already have and change its type.
 4. Paste the token name and the secret and press **Test connection**. It tells you exactly what is missing, for example if you forgot step 2. Then **Save**.
 
+The card then lies right under the Proxmox host, in the same shape. In **Edit** it still shows in its group, so you can change or delete it.
+
 | On the card | Means |
 |---|---|
-| **✓ all verified** / **✓ 112 of 120 verified** | The backup server has read the backups back and found no damage. New ones wait for the next verify job |
-| **never verified** | Nothing has been checked. Add a job: the datastore → **Verify Jobs → Add** |
-| **✗ 2 damaged** | These backups can't be trusted. Hover to see which |
-| **✓ cleanup 6h ago** | Garbage collection has run, so the space of deleted backups is freed |
+| **Verified 93 %** · 112 of 120 | The backup server has read the backups back and found no damage. New ones wait for the next verify job |
+| **Verified 0 %** in amber | Nothing has been checked. Add a job: the datastore → **Verify Jobs → Add** |
+| **2 damaged** in red | These backups can't be trusted. Hover to see which |
+| **Cleanup 6h ago** · next Sat | Garbage collection has run, so the space of deleted backups is freed |
 | **full in ~8 mo.** | The backup server's own estimate |
 
 With [notifications](#step-12--notifications-on-your-phone-optional) on, you are told about damaged backups, a datastore over 90 %, failed jobs, and a backup server that stops answering.
