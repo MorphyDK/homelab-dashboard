@@ -56,7 +56,7 @@ See how many updates (and **security** updates) wait on each machine. Press **Up
 Version, *update available* and who is watching. Update **only Plex** in one click. While anyone watches, Plex itself waits and nothing is restarted, but the machine's other updates (security too) still go in.
 
 ### 🛡 Backups at a glance
-When each machine was last backed up: green when fresh, red when a backup **failed** (hover for Proxmox's own error).
+When each machine was last backed up: green when fresh, red when a backup **failed**. Add a **Proxmox Backup Server** card and see if they can be trusted too: verified or damaged, space left and when it is full, cleanup and failed jobs.
 
 ### 🧹 Clean up and reboot
 A **🧹 removable** chip when `apt autoremove` would free old kernels or libraries, and a **⟳ Reboot** button after a kernel update (Debian and Ubuntu). Nothing ever reboots on its own.
@@ -470,6 +470,7 @@ If a guest is on a different VLAN or subnet than the dashboard, your router/fire
 | Dashboard IP | Proxmox host | TCP **8006** | Proxmox API |
 | Dashboard IP | UPS network card | UDP **161** | SNMP, only if you add a UPS card |
 | Dashboard IP | NAS | UDP **161** | SNMP, only if you add a NAS card |
+| Dashboard IP | Proxmox Backup Server | TCP **8007** | PBS API, only if you add a backup server card |
 | Dashboard IP | Pi-hole | TCP **80** (or 443) | Pi-hole API, only if you add a Pi-hole panel |
 | Dashboard IP | Internet (ntfy.sh) | TCP **443** | Phone notifications, only if you turn them on |
 
@@ -497,7 +498,26 @@ Works with any NAS that speaks SNMP. A **Synology** shows the most: health, DSM 
 
 Like the UPS, it only reads. Nothing is installed on the NAS.
 
-### Step 9 · Add your UPS (optional)
+### Step 9 · Add your Proxmox Backup Server (optional)
+
+The guide is also in the card's own window, so you can follow it there.
+
+1. In the backup server: **Configuration → Access Control → API Token → Add**. User `root@pam`, Token Name `dashboard`. Copy the **Secret**: it is shown only once.
+2. Same place: **Permissions → Add → API Token Permission**. Path `/`, API Token `root@pam!dashboard`, Role `Audit`. Audit can only look; it cannot change, delete or restore a backup.
+3. In the dashboard: **Edit → + Add card → Type: Proxmox Backup Server**, or open the card you already have and change its type.
+4. Paste the token name and the secret and press **Test connection**. It tells you exactly what is missing, for example if you forgot step 2. Then **Save**.
+
+| On the card | Means |
+|---|---|
+| **✓ all verified** / **✓ 112 of 120 verified** | The backup server has read the backups back and found no damage. New ones wait for the next verify job |
+| **never verified** | Nothing has been checked. Add a job: the datastore → **Verify Jobs → Add** |
+| **✗ 2 damaged** | These backups can't be trusted. Hover to see which |
+| **✓ cleanup 6h ago** | Garbage collection has run, so the space of deleted backups is freed |
+| **full in ~8 mo.** | The backup server's own estimate |
+
+With [notifications](#step-12--notifications-on-your-phone-optional) on, you are told about damaged backups, a datastore over 90 %, failed jobs, and a backup server that stops answering.
+
+### Step 10 · Add your UPS (optional)
 
 1. On the UPS network card's own web page, make sure **SNMP is on** (v1 or v2c) with a **read-only community**, often `public`.
 2. In the dashboard: **Edit → + Add card → Type: UPS (network card, SNMP)**.
@@ -508,7 +528,7 @@ Like the UPS, it only reads. Nothing is installed on the NAS.
 
 The community is only shown to someone who is logged in. Visitors on your LAN see the UPS status, not the community.
 
-### Step 10 · Add your Pi-hole (optional, Pi-hole v6)
+### Step 11 · Add your Pi-hole (optional, Pi-hole v6)
 
 1. In Pi-hole: **Settings → Web interface / API** → switch **Basic** to **Expert** → **Configure app password**. Copy it: it is shown only once.
 2. In the dashboard: **Edit** → the pencil on your **Pi-hole card**. No Pi-hole card yet? Add an ordinary service card with the Pi-hole's address (e.g. `http://192.168.1.4/admin`) and the icon `pi-hole`.
@@ -519,7 +539,7 @@ Like the UPS, the card then moves to the top: it is hidden in its group and only
 
 The panel shows the share of queries blocked today, the number of queries and blocked queries, active clients and the domains on your block lists. It is read every 30 seconds. The app password stays on the dashboard's server and is never shown again; to change it, paste a new one.
 
-### Step 11 · Notifications on your phone (optional)
+### Step 12 · Notifications on your phone (optional)
 
 1. **Edit → Page settings → Phone notifications → Set up…** and switch on **Send notifications to my phone**.
 2. Install the **ntfy** app ([App Store](https://apps.apple.com/app/ntfy/id1625396347) · [Google Play](https://play.google.com/store/apps/details?id=io.heckel.ntfy)) and allow notifications.
@@ -567,6 +587,7 @@ Press it (or *Update scripts* to do all of them): each machine runs `selfupdate 
 | **Code on guests** | Script updates come only from GitHub at an exact release tag, never from the dashboard. |
 | **Package safety** | `upgrade` only: never removes packages, keeps your config files, respects holds, never reboots by itself. |
 | **Backups** | Read-only: the dashboard reads Proxmox's backup task logs with the same read-only token. It cannot start, change or delete a backup. |
+| **Proxmox Backup Server** | Read-only API token (role `Audit`); only GET is ever sent. The certificate is pinned when you set up the card, and on a mismatch the secret is not sent. The secret is kept in `config.json` (readable only by the dashboard user) and never sent to a browser. |
 | **Synology** | SNMP GET/GETNEXT only (reading). The dashboard cannot change anything on the NAS. |
 | **UPS** | SNMP GET only (read-only community). There is no SET in the code, so the dashboard cannot change or switch off the UPS. |
 | **Pi-hole** | Reads the summary with a Pi-hole *app password*. App sessions cannot change Pi-hole's settings, and the dashboard only calls read endpoints. The app password is kept in `config.json` (readable only by the dashboard user), never in `services.json`, and is never sent to the browser. |

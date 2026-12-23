@@ -462,6 +462,11 @@
   .sy-vols .nst2{grid-template-columns:22px minmax(70px,auto) minmax(40px,1fr) 38px}
   .sy-vols .nst2 small{grid-column:2/4;margin-top:-6px;font-family:var(--mono);font-size:11px;color:var(--muted)}
   .sy-chips .ubadge{align-self:center}
+  .pbguide{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:0 0 16px}
+  .pbguide>summary{cursor:pointer;font-weight:600;font-size:14px} .pbguide[open]>summary{margin-bottom:10px}
+  .pbguide .tstep p{margin-bottom:4px} .pbguide code{overflow-wrap:anywhere}
+  .utest .fpline{display:block;margin-top:4px;font-family:var(--mono);font-size:10.5px;color:var(--muted);overflow-wrap:anywhere}
+  .utest .uwarn{display:block;margin-top:4px;color:var(--slow)}
   .nwrap{display:flex;flex-direction:column;gap:14px}
   .nmain{display:flex;flex-direction:column;gap:14px;min-width:0}
   .nwrap.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px 34px;align-items:start}
@@ -886,7 +891,7 @@
 <dialog id="dlgItem"><form class="dlg" id="itemForm" novalidate>
   <h3 id="itemTitle">New service</h3>
   <p class="lead" id="itemLead">Fill in the address first and the IP and port are filled in for you.</p>
-  <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option><option value="synology">NAS (SNMP) · Synology, QNAP, TrueNAS …</option></select><div class="hint hide" id="typeHint" style="color:var(--warn-t)"></div></div>
+  <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option><option value="synology">NAS (SNMP) · Synology, QNAP, TrueNAS …</option><option value="pbs">Proxmox Backup Server</option></select><div class="hint hide" id="typeHint" style="color:var(--warn-t)"></div></div>
   <div class="field"><label for="fName">Name *</label><input id="fName" maxlength="60" placeholder="e.g. Nextcloud"></div>
   <div class="field"><label for="fDesc">Description</label><input id="fDesc" maxlength="120" placeholder="e.g. CT 120 · file sync"></div>
   <div class="field"><label for="fUrl" id="fUrlLbl">Address (opened on click)</label><input id="fUrl" placeholder="https://192.168.1.10:8443"><div class="hint">Leave empty if the card should not be clickable.</div></div>
@@ -902,6 +907,21 @@
     <div class="field" style="margin-top:-6px"><div class="hint">Read-only. Use the read-only community of the network card (often <code>public</code>). The dashboard only reads the UPS, it never shuts anything down.</div></div>
     <button type="button" class="btn sm" id="upsTest">Test connection</button>
     <div class="utest" id="upsTestRes" style="margin-bottom:14px"></div>
+  </div>
+  <div id="pbsFields" class="hide">
+    <details class="pbguide" id="pbGuide"><summary>How to make the token <span class="hint" style="display:inline">· 2 minutes, only once</span></summary>
+      <div class="tstep"><span class="tn">1</span><b>Make a token in the backup server</b>
+        <p>Open <b>Configuration → Access Control → API Token → Add</b>.<br>User: <code>root@pam</code> · Token Name: <code>dashboard</code> · press <b>Add</b> and copy the <b>Secret</b>. It is shown only once.</p>
+        <div class="row"><a class="btn sm" id="pbOpen" target="_blank" rel="noopener">Open the backup server ↗</a></div></div>
+      <div class="tstep"><span class="tn">2</span><b>Let it read, and nothing else</b>
+        <p>Same place: <b>Permissions → Add → API Token Permission</b>.<br>Path: <code>/</code> · API Token: <code>root@pam!dashboard</code> · Role: <code>Audit</code>.<br>Audit can only look. It can't change, delete or restore a backup.</p></div>
+      <div class="tstep"><span class="tn">3</span><b>Paste it below and press Test connection</b><p>The test tells you if something is missing.</p></div>
+    </details>
+    <div class="field"><label for="fPbTok">Token name</label><input id="fPbTok" maxlength="160" autocomplete="off" spellcheck="false" placeholder="root@pam!dashboard" style="font-family:var(--mono)"></div>
+    <div class="field"><label for="fPbSec">Secret</label><input id="fPbSec" type="password" maxlength="60" autocomplete="new-password" spellcheck="false" placeholder="paste the secret">
+      <div class="hint">Kept on the dashboard's server. It is never shown again and never sent to a browser.</div></div>
+    <button type="button" class="btn sm" id="pbTest">Test connection</button>
+    <div class="utest" id="pbRes" style="margin-bottom:14px"></div>
   </div>
   <div id="piFields" class="hide">
     <div class="field"><label class="switch"><input type="checkbox" id="fPiOn"> Show Pi-hole's numbers at the top of the page</label>
@@ -1101,7 +1121,7 @@ async function api(path, opts = {}){
   if (opts.body !== undefined){ headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(opts.body); }
   const r = await fetch(path, {cache:"no-store", ...opts, headers});
   let d = null; try { d = await r.json(); } catch {}
-  if (!r.ok){ const e = new Error(d?.error || `Server error (${r.status})`); e.status = r.status; throw e; }
+  if (!r.ok){ const e = new Error(d?.error || `Server error (${r.status})`); e.status = r.status; e.data = d; throw e; }
   return d;
 }
 
@@ -1223,6 +1243,7 @@ function whoItems(){
     for (const it of g.items){
       if (it.type === "ups"){ const k = `${it.host}:${it.port || 161}`; rows.push({kind:"ups", key:k, name:it.name || "UPS", sub:"Power cut, battery low, power back"}); continue; }
       if (it.type === "synology"){ const k = `${it.host}:${it.port || 161}`; rows.push({kind:"syno", key:k, name:it.name || "Synology", sub:"Not answering, disk or pool problems"}); continue; }
+      if (it.type === "pbs"){ rows.push({kind:"pbs", key:pbsKey(it), name:it.name || "Proxmox Backup Server", sub:"Not answering, damaged backups, almost full, failed jobs"}); continue; }
       if (!it.host || !it.port || ["synology", "pihole"].includes(it.type)) continue;
       const k = `${it.host}:${it.port}`; if (seen.has(k)) continue; seen.add(k);
       rows.push({kind:"svc", key:k, name:it.name || it.host, sub:`${it.host}:${it.port}`});
@@ -1264,7 +1285,7 @@ async function openWho(){
   $("#whoErr").classList.remove("show");
   try { S.nt = await api("api/notify"); } catch (err){ toast(err.message, {bad:true}); return; }
   const m = S.nt.mute || {};
-  WHO = {svc:new Set(m.svc || []), guests:new Set(m.guests || []), ups:new Set(m.ups || []), syno:new Set(m.syno || []), host:!!m.host};
+  WHO = {svc:new Set(m.svc || []), guests:new Set(m.guests || []), ups:new Set(m.ups || []), syno:new Set(m.syno || []), pbs:new Set(m.pbs || []), host:!!m.host};
   whoRender(); $("#dlgWho").showModal();
 }
 $("#btnNotify").onclick = () => { $("#btnNotify").classList.remove("pulse"); openWho(); };
@@ -1272,7 +1293,7 @@ $("#whoAll").onclick = () => whoSetAll(false);
 $("#whoNone").onclick = () => whoSetAll(true);
 $("#whoSettings").onclick = () => { $("#dlgWho").close(); openNotify(); };
 $("#whoSave").onclick = async () => {
-  const mute = {svc:[...WHO.svc], guests:[...WHO.guests], ups:[...WHO.ups], syno:[...WHO.syno], host:WHO.host};
+  const mute = {svc:[...WHO.svc], guests:[...WHO.guests], ups:[...WHO.ups], syno:[...WHO.syno], pbs:[...WHO.pbs], host:WHO.host};
   try { const d = await api("api/notify", {method:"POST", body:{mute}}); S.nt = d.notify; $("#dlgWho").close(); toast("Saved: only the ✓ cards send messages"); }
   catch (err){ const e = $("#whoErr"); e.textContent = err.message; e.classList.add("show"); }
 };
@@ -1630,6 +1651,7 @@ function renderGroups(animate){
     g.items.forEach((it, ii) => {
       if (it.type === "ups" || it.type === "pihole"){ if (S.editing) upsEditCard(it, gi, ii, grid, sec, g); return; }
       if (it.type === "synology") return synCard(it, gi, ii, grid, sec, g);
+      if (it.type === "pbs") return pbsCard(it, gi, ii, grid, sec, g);
       if (it.pihole === true && !S.editing) return;   /* shown at the top instead, like the UPS */
       const link = !!it.url && !S.editing;
       const el = document.createElement(link ? "a" : "div");
@@ -1843,7 +1865,88 @@ function synProblems(r){
   r.disks.filter(d => d.status !== "normal" && d.status !== "initialized").forEach(d => p.push(`${d.name}: ${d.status}`));
   return p;
 }
+/* ---------- Proxmox Backup Server card: can I trust my backups? (read-only) ---------- */
+const pbsKey = it => `${it.host}:${it.port || 8007}`;
+function pbsCard(it, gi, ii, grid, sec, g){
+  const link = !!it.url && !S.editing;
+  const el = document.createElement(link ? "a" : "div");
+  el.className = "card syn";
+  if (link){ el.href = it.url; el.target = "_blank"; el.rel = "noopener"; }
+  el.innerHTML = `
+    <div class="etools"><button class="ibtn" data-edit title="Edit">${SVG_EDIT}</button><button class="ibtn del" data-del title="Delete">${SVG_DEL}</button></div>
+    <div class="top">${iconHTML(it.icon || "proxmox", it.name)}
+      <div class="meta"><div class="name">${esc(it.name)}</div><div class="desc">${esc(it.desc || "")}</div><div class="addr">${esc(pbsKey(it))}</div></div></div>
+    <div class="pendrow sy-chips"><span class="ubadge">…</span></div>
+    <div class="sy-vols"></div>`;
+  glow(el);
+  if (S.editing) wireDrag(el, gi, ii);
+  el.querySelector("[data-edit]").onclick = e => { e.preventDefault(); openItem(gi, ii); };
+  el.querySelector("[data-del]").onclick = e => { e.preventDefault(); delItem(gi, ii); };
+  if (S.editing) el.addEventListener("dblclick", () => openItem(gi, ii));
+  grid.appendChild(el);
+  S.cards.push({el, it, key:null, pbs:pbsKey(it), sec, text:`${it.name} ${it.desc || ""} ${it.host} pbs proxmox backup server ${g.name}`.toLowerCase()});
+}
+function pbsFull(t){                      /* PBS's own estimate of when the datastore is full */
+  const days = t ? (t - Date.now() / 1000) / 86400 : 0;
+  if (days <= 0 || days > 730) return "";
+  return days < 14 ? `full in ~${Math.max(1, Math.round(days))} days` : days < 60 ? `full in ~${Math.round(days / 7)} weeks` : `full in ~${Math.round(days / 30.4)} mo.`;
+}
+function applyPbs(record){
+  S.pbsPrev ||= {};
+  const chip = (cls, text, tip) => `<span class="pend ${cls}" title="${esc(tip || "")}">${esc(text)}</span>`;
+  S.cards.filter(c => c.pbs).forEach(c => {
+    const r = (S.ups || {})[c.pbs], el = c.el, q = x => el.querySelector(x);
+    el.classList.remove("crit", "down");
+    if (!r || r.kind !== "pbs"){ q(".sy-chips").innerHTML = `<span class="ubadge">…</span>`; q(".sy-vols").innerHTML = ""; return; }
+    if (!r.ok){
+      const [badge, text] = ({setup:["NOT SET UP", "Paste a token in Edit"], down:["NO ANSWER", "No answer. Is it switched off?"], cert:["CHECK", "The certificate has changed"],
+        auth:["CHECK", "The token is not accepted"], perm:["CHECK", "The token needs the role Audit"]})[r.why] || ["CHECK", "Unexpected answer"];
+      el.classList.toggle("down", r.why !== "setup");
+      q(".sy-chips").innerHTML = `<span class="ubadge ${r.why === "setup" ? "" : "bad"}">${badge}</span>` + chip(r.why === "setup" ? "" : "sec", text, r.error);
+      q(".sy-vols").innerHTML = ""; return;
+    }
+    const lvl = r.issues.length ? "bad" : "ok", st = r.stores.filter(x => !x.error);
+    el.classList.toggle("crit", lvl === "bad");
+    const sum = k => st.reduce((n, x) => n + (x.verify?.[k] || 0), 0), ok = sum("ok"), bad = sum("bad"), all = ok + bad + sum("none");
+    const known = st.some(x => x.verify), job = st.length && st.every(x => x.verifyJob !== false);
+    const when = t => ago(t * 1000), many = r.stores.length > 1;
+    const vTip = st.filter(x => x.verify).map(x => `${x.name}: ${x.verify.ok} checked and good, ${x.verify.bad} damaged, ${x.verify.none} not checked yet${x.verifyJob === false ? " · no verify job" : ""}`
+      + x.verify.badList.map(b => `\n  ✗ ${b.id} · ${b.at ? fmtWhen(b.at) : "?"}`).join("")).join("\n");
+    const noJob = "\nAdd one in the backup server: the datastore → Verify Jobs → Add. It reads your backups back and checks that nothing is damaged.";
+    let ver = "";
+    if (known && all){
+      ver = bad ? chip("sec", `✗ ${bad} damaged`, vTip)
+        : !ok ? chip("warn", job ? "not verified yet" : "never verified", vTip + (job ? "" : noJob))
+        : chip(job ? "ok" : "warn", ok === all ? "✓ all verified" : `✓ ${ok} of ${all} verified`, vTip + (job ? "\nNew backups are checked the next time the verify job runs." : noJob));
+    } else if (known) ver = chip("", "no backups yet", vTip);
+    const gcs = st.filter(x => x.gc);
+    let gc = "";
+    if (gcs.length){
+      const badS = v => v && v !== "OK" && v !== "unknown" && !/^WARNINGS|abort/i.test(v);
+      const failed = gcs.filter(x => badS(x.gc.state)), never = gcs.filter(x => !x.gc.at && !x.gc.schedule), run = gcs.map(x => x.gc.at).filter(Boolean), last = run.length ? Math.min(...run) : null;
+      const late = last && Date.now() / 1000 - last > 21 * 86400;
+      const tip = gcs.map(x => `${x.name}: ${x.gc.at ? `last cleanup ${fmtWhen(x.gc.at)}${x.gc.state ? ` (${x.gc.state})` : ""}` : "no cleanup has run"}${x.gc.removed ? ` · freed ${fmtSize(x.gc.removed)}` : ""}${x.gc.next ? ` · next ${fmtWhen(x.gc.next)}` : ""}${x.gc.schedule ? "" : " · no schedule"}`).join("\n")
+        + "\nCleanup (garbage collection) frees the space of deleted backups.";
+      gc = failed.length ? chip("sec", "✗ cleanup failed", tip) : never.length ? chip("warn", "cleanup not planned", tip) : last ? chip(late ? "warn" : "ok", `${late ? "" : "✓ "}cleanup ${when(last)}`, tip) : chip("", "cleanup planned", tip);
+    }
+    const jobs = r.fails.filter(f => f.type !== "garbage_collection" || !gc.includes("✗"));
+    q(".sy-chips").innerHTML = [`<span class="ubadge ${lvl}" title="${esc(r.issues.join("\n") || "Everything reports normal")}">${lvl === "bad" ? "ATTENTION" : "HEALTHY"}</span>`,
+      r.version ? chip("", `PBS ${r.version}`, "Proxmox Backup Server version") : "", ver, gc,
+      ...jobs.slice(0, 3).map(f => chip("sec", f.text, `${fmtWhen(f.at)}: ${f.msg}`)), jobs.length > 3 ? chip("sec", `+${jobs.length - 3} more`, jobs.slice(3).map(f => f.text).join("\n")) : ""].join("");
+    q(".sy-vols").innerHTML = r.stores.map(x => {
+      if (x.error) return `<div class="nst2 bad" title="${esc(x.error)}"><span class="ni2">${ICO.backup}</span><b>${esc(x.name)}</b><span></span><em>✗</em><small>can't be read</small></div>`;
+      const pct = x.total ? x.used / x.total * 100 : 0, lv = pct >= 90 ? "bad" : stLevel(pct), free = Math.max(0, x.total - x.used), full = pbsFull(x.full);
+      return `<div class="nst2 ${lv}" title="${esc(`${x.name} · ${fmtSize(x.used)} of ${fmtSize(x.total)} used · ${fmtSize(free)} free${full ? `\nAt this speed it is ${full} (the backup server's own estimate)` : ""}`)}">
+        <span class="ni2">${ICO.backup}</span><b>${esc(x.name)}</b><div class="stbar thin"><i style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div><em>${Math.round(pct)}%</em>
+        <small>${fmtSize(free)} free of ${fmtSize(x.total)}${full ? ` · ${full}` : ""}</small></div>`; }).join("")
+      || `<div class="hint" style="margin:0">No datastores yet.</div>`;
+    if (record && S.pbsPrev[c.pbs] !== undefined && S.pbsPrev[c.pbs] !== lvl)
+      toast(lvl === "bad" ? `${c.it.name}: ${r.issues[0]}` : `${c.it.name} is healthy again`, {bad:lvl === "bad", ms:9000});
+    if (record) S.pbsPrev[c.pbs] = lvl;
+  });
+}
 function applySyn(record){
+  applyPbs(record);
   S.synPrev ||= {};
   S.cards.filter(c => c.syn).forEach(c => {
     const r = (S.ups || {})[c.syn], el = c.el, q = s2 => el.querySelector(s2), badge = q(".ubadge");
@@ -1931,7 +2034,7 @@ function applyStatus(results, record){
   const slow = S.cfg.slowMs || 150;
   let up = 0, total = 0, sum = 0, n = 0;
   S.cards.forEach(c => {
-    if (c.ups || c.syn) return;
+    if (c.ups || c.syn || c.pbs) return;
     const f = c.el.querySelector(".foot");
     if (!c.key){ f.className = "foot"; return; }
     total++;
@@ -2596,11 +2699,14 @@ function openItem(gi, ii){
     editing = {gi, ii}; touched = {};
     const it = ii == null ? {name:"", desc:"", url:"", host:"", port:"", icon:""} : S.cfg.groups[gi].items[ii];
     $("#itemTitle").textContent = ii == null ? "New card" : `Edit ${it.name}`;
-    F("fType").value = ["ups", "synology"].includes(it.type) ? it.type : "svc"; F("fType").disabled = false;
+    F("fType").value = ["ups", "synology", "pbs"].includes(it.type) ? it.type : "svc"; F("fType").disabled = false;
     S.typeFrom = ii == null ? null : F("fType").value; $("#typeHint").classList.add("hide");
     F("fPiOn").checked = it.type === "pihole" || it.pihole === true; S.piPwSet = !!it.pwSet;
     F("fAppPw").value = ""; F("fAppPw").placeholder = it.pwSet ? "saved · leave empty to keep it" : "paste the app password";
     $("#piTestRes").textContent = ""; $("#piTestRes").className = "utest";
+    S.pbSaved = it.type === "pbs" && it.pwSet ? {addr:pbsKey(it), token:it.pbsToken} : null; S.pbOk = null;
+    F("fPbTok").value = it.pbsToken || "root@pam!dashboard"; F("fPbSec").value = "";
+    $("#pbRes").textContent = ""; $("#pbRes").className = "utest"; $("#pbGuide").open = !S.pbSaved;
     F("fComm").value = it.community || ""; F("fSnmp").value = it.snmpVer === "1" ? "1" : "2c";
     F("fComm").placeholder = ii != null && ["ups", "synology"].includes(it.type) && !it.community ? "unchanged" : "public";
     $("#upsTestRes").textContent = ""; $("#upsTestRes").className = "utest";
@@ -2616,18 +2722,19 @@ function openItem(gi, ii){
   });
 }
 function setItemType(){
-  const t = F("fType").value, ups = t === "ups", syn = t === "synology", snmp = ups || syn;
-  $("#upsFields").classList.toggle("hide", !snmp);
+  const t = F("fType").value, ups = t === "ups", syn = t === "synology", snmp = ups || syn, pbs = t === "pbs";
+  $("#upsFields").classList.toggle("hide", !snmp); $("#pbsFields").classList.toggle("hide", !pbs); if (pbs) pbHints();
   piSection(); if (typeof wolSection === "function") wolSection(false);
   F("fUrl").placeholder = "https://192.168.1.10:8443";
   $("#itemLead").textContent = ups
     ? "The dashboard reads the UPS network card over SNMP every 10 seconds. It only reads, it never shuts anything down."
     : syn ? "The dashboard reads the NAS over SNMP. A Synology shows health, temperature, disks and storage pools (turn SNMP on in DSM: Control Panel → Terminal & SNMP → SNMP). Any other NAS (QNAP, TrueNAS, Unraid, ASUSTOR …) shows that it answers, its uptime and the space used on each volume. It only reads."
+    : pbs ? "Shows if your backups can be trusted: damaged backups, space, cleanup and failed jobs. The dashboard only reads."
     : "Fill in the address first and the IP and port are filled in for you.";
-  $("#fHostLbl").textContent = ups ? "IP of the UPS network card *" : syn ? "IP of the NAS *" : "IP / hostname (checked)";
+  $("#fHostLbl").textContent = ups ? "IP of the UPS network card *" : syn ? "IP of the NAS *" : pbs ? "IP of the backup server *" : "IP / hostname (checked)";
   $("#fUrlLbl").textContent = ups ? "Web page of the UPS card (opened on click)" : syn ? "Web page of the NAS (opened on click)" : "Address (opened on click)";
-  F("fPort").placeholder = snmp ? "161" : "8443";
-  F("fName").placeholder = ups ? "e.g. Eaton 5PX" : syn ? "e.g. Synology DS1821+ or QNAP TS-873A" : "e.g. Nextcloud";
+  F("fPort").placeholder = snmp ? "161" : pbs ? "8007" : "8443";
+  F("fName").placeholder = ups ? "e.g. Eaton 5PX" : syn ? "e.g. Synology DS1821+ or QNAP TS-873A" : pbs ? "e.g. Proxmox Backup" : "e.g. Nextcloud";
 }
 F("fType").addEventListener("change", () => {
   const t = F("fType").value, snmp = t === "ups" || t === "synology", from = S.typeFrom;
@@ -2635,13 +2742,14 @@ F("fType").addEventListener("change", () => {
     /* an existing card changes type: keep name, address, IP and icon, and pick the right port */
     const fromSnmp = from === "ups" || from === "synology";
     if (snmp && !fromSnmp){ F("fPort").value = "161"; F("fComm").value = ""; F("fComm").placeholder = "public"; }
-    if (!snmp && fromSnmp){
+    if (t === "pbs") F("fPort").value = "8007";
+    else if (!snmp && (fromSnmp || from === "pbs")){
       let p = ""; try { const u = new URL(F("fUrl").value.trim()); p = u.port || (u.protocol === "https:" ? "443" : "80"); } catch {}
       F("fPort").value = p;
     }
     if (snmp && fromSnmp && !F("fComm").value) F("fComm").placeholder = "unchanged";
-    $("#typeHint").textContent = `Changing from ${({svc:"service", ups:"UPS", synology:"NAS"})[from]} to ${({svc:"service", ups:"UPS", synology:"NAS"})[t]}. Name, address, IP and icon are kept.`
-      + (snmp ? " Port 161 is SNMP; check the community and press Test connection." : " Check that the port is the one of the web page or service.");
+    $("#typeHint").textContent = `Changing from ${({svc:"service", ups:"UPS", synology:"NAS", pbs:"Proxmox Backup Server"})[from]} to ${({svc:"service", ups:"UPS", synology:"NAS", pbs:"Proxmox Backup Server"})[t]}. Name, address, IP and icon are kept.`
+      + (t === "pbs" ? " Follow the three steps below." : snmp ? " Port 161 is SNMP; check the community and press Test connection." : " Check that the port is the one of the web page or service.");
   }
   $("#typeHint").classList.toggle("hide", from == null || t === from);
   setItemType();
@@ -2669,6 +2777,39 @@ $("#upsTest").onclick = async () => {
     if (!F("fName").value && u.model){ F("fName").value = u.model; iconPreview(); }
   } catch (err){ res.className = "utest bad"; res.textContent = err.message; }
 };
+/* Proxmox Backup Server: token, test and certificate */
+const pbAddr = () => `${F("fHost").value.trim()}:${parseInt(F("fPort").value, 10) || 8007}`;
+const pbSame = () => !!S.pbSaved && S.pbSaved.addr === pbAddr() && S.pbSaved.token === F("fPbTok").value.trim();
+const pbNow = () => [pbAddr(), F("fPbTok").value.trim(), F("fPbSec").value.trim()].join("|");
+function pbHints(){
+  F("fPbSec").placeholder = pbSame() ? "saved · leave empty to keep it" : "paste the secret";
+  const h = F("fHost").value.trim(), a = $("#pbOpen"); a.style.display = h ? "" : "none"; if (h) a.href = `https://${pbAddr()}`;
+}
+["fHost", "fPort", "fPbTok", "fUrl"].forEach(id => F(id).addEventListener("input", pbHints));
+async function pbTest(fp){
+  const res = $("#pbRes"), at = pbNow(); S.pbOk = null;
+  res.className = "utest"; res.textContent = "Asking the backup server…";
+  try {
+    const d = await api("api/pbs/test", {method:"POST", body:{host:F("fHost").value.trim(), port:parseInt(F("fPort").value, 10) || 8007,
+                                          token:F("fPbTok").value.trim(), secret:F("fPbSec").value.trim(), fp}});
+    S.pbOk = {at, fp:d.fp};
+    $("#itemErr").classList.remove("show");
+    res.className = "utest ok";
+    res.innerHTML = esc(`✓ PBS ${d.version} · ` + (d.stores.map(x => x.name + (x.total ? ` ${Math.round(x.used / x.total * 100)}% used` : "")).join(" · ") || "no datastores yet"))
+      + d.warn.map(w => `<span class="uwarn">! ${esc(w)}</span>`).join("") + `<span class="fpline" title="The dashboard remembers this certificate and only sends the secret to it">Certificate ${esc(d.fp)}</span>`;
+    if (!F("fName").value){ F("fName").value = "Proxmox Backup"; iconPreview(); }
+    return true;
+  } catch (err){
+    res.className = "utest bad"; res.textContent = err.message;
+    if (err.data?.cert){
+      res.innerHTML = `${esc(err.message)}. The secret was <b>not</b> sent. Did you renew the certificate or reinstall the backup server yourself?
+        <span class="fpline">New certificate ${esc(err.data.cert)}</span><button type="button" class="btn sm" id="pbTrust" style="margin-top:8px">Yes, trust the new one</button>`;
+      $("#pbTrust").onclick = () => pbTest(err.data.cert);
+    }
+    return false;
+  }
+}
+$("#pbTest").onclick = () => pbTest();
 /* Pi-hole numbers: offered on an ordinary service card that is a Pi-hole (icon or name says so, or already on) */
 function looksPihole(){ return /pi-?hole/i.test(`${F("fIcon").value} ${F("fName").value} ${F("fUrl").value}`); }
 function piSection(){
@@ -2694,7 +2835,7 @@ F("fUrl").addEventListener("input", () => {
     const u = new URL(F("fUrl").value.trim());
     if (!/^https?:$/.test(u.protocol)) return;
     if (!touched.host) F("fHost").value = u.hostname;
-    if (["ups", "synology"].includes(F("fType").value)) return;
+    if (["ups", "synology", "pbs"].includes(F("fType").value)) return;
     if (!touched.port) F("fPort").value = u.port || (u.protocol === "https:" ? 443 : 80);
   } catch {}
 });
@@ -2711,6 +2852,7 @@ function validItem(it){
   if (!it.name) return it.type === "ups" ? "Give the UPS a name" : "Give the service a name";
   if (it.type === "ups" && !it.host) return "Enter the IP address of the UPS network card";
   if (it.type === "synology" && !it.host) return "Enter the IP address of the Synology";
+  if (it.type === "pbs" && !it.host) return "Enter the IP address of the backup server";
   if (it.pihole && !it.host) return "Fill in the IP / hostname of the Pi-hole";
   if (it.pihole && !it.appPw && !S.piPwSet) return "Paste the Pi-hole app password (or untick “Show Pi-hole's numbers”)";
   if (it.appPw && !/^[\x21-\x7e]{1,200}$/.test(it.appPw)) return "The app password looks wrong (no spaces)";
@@ -2732,6 +2874,11 @@ $("#itemForm").onsubmit = async e => {
     Object.assign(it, {type:F("fType").value, port:it.port || 161, community:F("fComm").value.trim(), snmpVer:F("fSnmp").value});
     if (it.type === "synology" && !F("fIcon").value.trim()) it.icon = /qnap/i.test(it.name) ? "qnap" : /truenas/i.test(it.name) ? "truenas" : /unraid/i.test(it.name) ? "unraid" : "synology";
   }
+  if (F("fType").value === "pbs"){
+    it.type = "pbs"; it.port = it.port || 8007;
+    if (!it.url && it.host) it.url = `https://${it.host}:${it.port}`;
+    if (!F("fIcon").value.trim()) it.icon = "proxmox";
+  }
   if (!$("#wolFields").classList.contains("hide") && it.host){
     if (F("fWol").checked){ it.wol = true; const m = F("fMac").value.trim(); if (m) it.mac = m; }
     else if (wolOn({...it, wol:undefined})) it.wol = false;     /* a NAS has it by itself: remember it was switched off */
@@ -2746,13 +2893,20 @@ $("#itemForm").onsubmit = async e => {
   }
   const bad = validItem(it);
   if (bad){ const el = $("#itemErr"); el.textContent = bad; el.classList.add("show"); return; }
+  if (it.type === "pbs"){
+    /* a new or changed connection is always tested first, so a saved card is a card that works */
+    if (S.pbOk?.at !== pbNow() && (F("fPbSec").value.trim() || !pbSame()) && !await pbTest()){
+      const el = $("#itemErr"); el.textContent = "Not saved: the connection does not work yet. See the message under Test connection."; el.classList.add("show");
+      $("#pbRes").scrollIntoView({block:"center"}); return; }
+    if (S.pbOk?.at === pbNow()){ it.pbsFp = S.pbOk.fp; if (F("fPbSec").value.trim()){ it.pbsSecret = F("fPbSec").value.trim(); it.pbsToken = F("fPbTok").value.trim(); } }
+  }
   const tg = +F("fGroup").value, {gi, ii} = editing;
   const ok = await commit(c => {
     if (ii == null) c.groups[tg].items.push(it);
     else if (tg === gi) c.groups[gi].items[ii] = it;
     else { c.groups[gi].items.splice(ii, 1); c.groups[tg].items.push(it); }
   }, ii == null ? `${it.name} added` : `${it.name} saved`);
-  if (ok) $("#dlgItem").close();
+  if (ok){ $("#dlgItem").close(); if (it.type === "pbs") [2500, 7000].forEach(ms => setTimeout(poll, ms)); }   // the first reading arrives a moment later
 };
 $("#itemDel").onclick = () => { const {gi, ii} = editing; $("#dlgItem").close(); delItem(gi, ii); };
 

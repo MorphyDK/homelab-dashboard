@@ -238,7 +238,7 @@ def validate_services(data, old_comm=None):
             host = _text(it.get("host"), f"The host of {where}", 253)
             if host and not HOST_RE.match(host):
                 raise ValueError(f"The host of {where} must be an IP address or a hostname")
-            port = it.get("port") or (161 if it.get("type") in ("ups", "synology") else 80 if it.get("type") == "pihole" else 0)
+            port = it.get("port") or (161 if it.get("type") in ("ups", "synology") else 80 if it.get("type") == "pihole" else 8007 if it.get("type") == "pbs" else 0)
             try:
                 port = int(port)
             except (TypeError, ValueError):
@@ -261,6 +261,10 @@ def validate_services(data, old_comm=None):
                     raise ValueError(f"The SNMP community of {where} may not contain spaces or special characters")
                 item.update(type=it.get("type"), port=port or 161, community=comm,
                             snmpVer="1" if str(it.get("snmpVer")) == "1" else "2c")
+            elif it.get("type") == "pbs":
+                if not host:
+                    raise ValueError(f"{where} needs the IP address of the backup server")
+                item.update(type="pbs", port=port or 8007)      # the token and its secret are kept in config.json, never here
             elif it.get("type") == "pihole":
                 if not host:
                     raise ValueError(f"{where} needs the IP address of the Pi-hole")
@@ -740,6 +744,9 @@ def _pihole_flags(data):
         for it in g.get("items", []):
             if is_pihole(it):
                 it["pwSet"] = bool(pihole_pw(pihole_key(it), cfg))
+            elif it.get("type") == "pbs":                       # the token's name is no secret; the secret never leaves
+                sec = pbs_secrets(cfg).get(pbs_key(it)) or {}
+                it["pwSet"], it["pbsToken"] = bool(sec.get("secret")), sec.get("token") or ""
     return data
 
 
@@ -769,6 +776,258 @@ def pihole_poll(force=False):
         if key not in out:
             _pih["last"].pop(key, None); _pih["sid"].pop(key, None)
     return out
+
+
+# ---------------------------------------------------------------- Proxmox Backup Server (read-only API)
+#
+# One question: can I trust my backups? Space, verify results, cleanup (garbage collection) and failed jobs.
+# Only GET is ever sent. The token's secret lives in config.json ("pbs", key host:port), never in services.json
+# and never in the browser. The certificate is pinned when the card is set up, and the secret is only sent
+# after the certificate has been checked. A pinned certificate is replaced only when the owner says so.
+
+PBS_EVERY = 60             # space, cleanup and jobs
+PBS_TASKS_EVERY = 300      # what has run the last 7 days
+PBS_SNAPS_EVERY = 6 * 3600   # every backup's verify result (sooner when a verify job has just finished)
+PBS_TOKEN_RE = re.compile(r"[^@\s!:]{1,64}@[A-Za-z0-9_.\-]{1,32}![A-Za-z0-9_.\-]{1,64}")
+PBS_SECRET_RE = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+FP_RE = re.compile(r"([0-9A-F]{2}:){31}[0-9A-F]{2}")
+_pbs = {"last": {}, "st": {}}
+_pbs_wake = threading.Event()
+
+
+class PbsError(Exception):
+    """why: down (no answer), auth, perm, cert (fingerprint differs), setup (no token yet), api"""
+    def __init__(self, why, text, fp=None):
+        super().__init__(text)
+        self.why, self.fp = why, fp
+
+
+def pbs_key(it):
+    return f'{it.get("host")}:{it.get("port") or 8007}'
+
+
+def pbs_secrets(cfg=None):
+    d = (cfg if cfg is not None else load_config()).get("pbs")
+    return d if isinstance(d, dict) else {}
+
+
+def pbs_get(c, path, timeout=20):
+    """GET against the PBS API. The certificate must match the pinned one, otherwise the secret is never sent."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    conn = http.client.HTTPSConnection(c["host"], int(c["port"]), context=ctx, timeout=timeout)
+    try:
+        conn.connect()
+        fp = ":".join(f"{b:02X}" for b in hashlib.sha256(conn.sock.getpeercert(binary_form=True)).digest())
+        if fp != c.get("fp"):
+            raise PbsError("cert", "The certificate of the backup server has changed. If you renewed it yourself, "
+                                   "open the card in Edit and press Test connection", fp)
+        conn.request("GET", "/api2/json" + path, headers={"Authorization": f"PBSAPIToken={c['token']}:{c['secret']}"})
+        r = conn.getresponse()
+        body = r.read(64 * 1024 * 1024)
+        if r.status == 401:
+            raise PbsError("auth", "The backup server says no: wrong token name or secret, or the token has been deleted")
+        if r.status == 403:
+            raise PbsError("perm", "The token may not read this. Give it the role Audit on path /")
+        if r.status >= 400:
+            raise PbsError("api", f"The backup server answered with error {r.status}")
+        return json.loads(body).get("data")
+    except ssl.SSLError as exc:
+        raise PbsError("down", f"No secure connection to {c['host']}:{c['port']} ({exc.reason or exc}). Is it the right port? PBS uses 8007") from None
+    except (OSError, http.client.HTTPException) as exc:
+        raise PbsError("down", f"No answer from {c['host']}:{c['port']} ({exc})") from None
+    except (ValueError, AttributeError):
+        raise PbsError("api", "That does not look like a Proxmox Backup Server") from None
+    finally:
+        conn.close()
+
+
+def pbs_test(host, port, token, secret, fp=None):
+    """For the card's dialog: connects, checks what the token may do and says exactly what is missing."""
+    if not fp:
+        try:
+            fp = fetch_fingerprint(f"https://{host}:{port}")
+        except ssl.SSLError:
+            raise PbsError("down", f"{host}:{port} does not speak https. PBS uses port 8007") from None
+        except OSError as exc:
+            raise PbsError("down", f"No answer from {host}:{port} ({exc})") from None
+    c = {"host": host, "port": port, "token": token, "secret": secret, "fp": fp}
+    ver = pbs_get(c, "/version") or {}
+    if not isinstance(ver, dict) or not ver.get("version"):
+        raise PbsError("api", "That does not look like a Proxmox Backup Server")
+    perms = pbs_get(c, "/access/permissions") or {}
+    have = {p for d in perms.values() if isinstance(d, dict) for p in d} if isinstance(perms, dict) else set()
+    root = set((perms.get("/") or {})) if isinstance(perms, dict) else set()
+    if "Datastore.Audit" not in have:
+        raise PbsError("perm", "The token and secret are right, but the token has no access yet: do step 2 (role Audit on path /)")
+    stores = [s for s in pbs_get(c, "/status/datastore-usage") or [] if isinstance(s, dict)]
+    warn = []
+    more = sorted(p for p in have if not p.endswith(".Audit"))
+    if more:
+        warn.append("The token can do more than read. Give it only the role Audit in step 2, then nothing can go wrong")
+    if "Sys.Audit" not in root:
+        warn.append("The token can't see all jobs. Use path / and role Audit in step 2 to see failed jobs too")
+    return {"fp": fp, "version": str(ver["version"]), "warn": warn,
+            "stores": [{"name": str(s.get("store")), "used": s.get("used"), "total": s.get("total")} for s in stores]}
+
+
+_PBS_JOBS = {"verificationjob": "Verify job", "verify": "Verify", "syncjob": "Sync job", "sync": "Sync", "prunejob": "Prune job",
+             "prune": "Prune", "garbage_collection": "Cleanup", "backup": "Backup", "tape-backup": "Tape backup",
+             "tape-backup-job": "Tape backup"}
+
+
+def _pbs_state_bad(state):
+    s = str(state or "")
+    return bool(s) and s not in ("OK", "unknown") and not s.startswith("WARNINGS") and "abort" not in s.lower()
+
+
+def pbs_failed_jobs(tasks):
+    """Jobs whose LATEST run failed. A backup that failed and then succeeded is not a problem any more."""
+    latest = {}
+    for t in tasks if isinstance(tasks, list) else []:
+        if not isinstance(t, dict) or not t.get("endtime") or t.get("worker_type") not in _PBS_JOBS or not t.get("status"):
+            continue
+        k = (t["worker_type"], str(t.get("worker_id") or ""))
+        if k not in latest or t["endtime"] > latest[k]["endtime"]:
+            latest[k] = t
+    out = []
+    for (typ, wid), t in sorted(latest.items(), key=lambda x: -x[1]["endtime"]):
+        if _pbs_state_bad(t["status"]):
+            m = re.search(r"\b(vm|ct|host)/([A-Za-z0-9_.\-]+)", wid) if typ == "backup" else None
+            what = f"Backup of {m.group(1).upper() if m.group(1) != 'host' else 'host'} {m.group(2)}" if m else _PBS_JOBS[typ]
+            store = "" if m else wid.split(":", 1)[0]
+            text = f"{what} failed" + (f" ({store})" if store else "")
+            if not any(o["text"] == text for o in out):
+                out.append({"text": text, "type": typ, "at": int(t["endtime"]), "msg": str(t["status"])[:200]})
+    return out[:12]
+
+
+def _pbs_snaps(c, store):
+    """Counts the verify results of every backup in a datastore, namespaces included."""
+    q = urllib.parse.quote
+    spaces = [""]
+    try:
+        spaces = [str(n.get("ns") or "") for n in pbs_get(c, f"/admin/datastore/{q(store, safe='')}/namespace") or []][:50] or [""]
+    except PbsError as exc:
+        if exc.why in ("down", "cert", "auth"):
+            raise
+    r = {"ok": 0, "bad": 0, "none": 0, "badList": []}
+    for ns in spaces:
+        rows = pbs_get(c, f"/admin/datastore/{q(store, safe='')}/snapshots" + (f"?ns={q(ns, safe='')}" if ns else ""), timeout=90) or []
+        for s in rows:
+            v = (s.get("verification") or {}).get("state")
+            r["ok" if v == "ok" else "bad" if v == "failed" else "none"] += 1
+            if v == "failed" and len(r["badList"]) < 10:
+                r["badList"].append({"id": f'{s.get("backup-type")}/{s.get("backup-id")}'[:60], "at": int(s.get("backup-time") or 0)})
+    return r
+
+
+def pbs_read(c, st):
+    """One reading. st remembers the slower parts (jobs, verify results) between readings."""
+    now = time.time()
+    usage = [s for s in pbs_get(c, "/status/datastore-usage") or [] if isinstance(s, dict)]
+    def part(name, every, fn):
+        """A slower or optional part: kept between readings, and left as it was when it can't be read."""
+        if now - st.get(name + "At", 0) >= every:
+            try:
+                st[name] = fn()
+                st[name + "At"] = now
+            except PbsError as exc:
+                if exc.why in ("down", "cert", "auth"):
+                    raise
+                st.setdefault(name, None)
+                st[name + "At"] = now - every + min(every, 600)
+        return st.get(name)
+    ver = part("ver", 3600, lambda: str((pbs_get(c, "/version") or {}).get("version") or ""))
+    gcs = part("gc", 0, lambda: {g.get("store"): g for g in pbs_get(c, "/admin/gc") or []}) or {}
+    vjobs = part("vjobs", 300, lambda: [j.get("store") for j in pbs_get(c, "/admin/verify") or []])
+    tasks = part("tasks", PBS_TASKS_EVERY, lambda: [
+        {k: t.get(k) for k in ("worker_type", "worker_id", "endtime", "status")}
+        for t in pbs_get(c, f"/nodes/localhost/tasks?limit=2000&since={int(now) - 7 * 86400}", timeout=60) or []])
+    fails = pbs_failed_jobs(tasks)
+    seen_verify = max((int(t["endtime"]) for t in tasks or [] if str(t.get("worker_type")).startswith("veri") and t.get("endtime")), default=0)
+    old = st.setdefault("full", set())
+    stores, issues = [], []
+    for u in sorted(usage, key=lambda x: str(x.get("store"))):
+        name = str(u.get("store"))[:60]
+        if u.get("error"):
+            stores.append({"name": name, "error": str(u["error"])[:200]})
+            issues.append(f"{name} can't be read")
+            continue
+        total, used = u.get("total") or 0, u.get("used") or 0
+        full = u.get("estimated-full-date")
+        sn = st.setdefault("snaps", {}).get(name)
+        if not sn or now - sn["at"] >= PBS_SNAPS_EVERY or seen_verify > sn["at"] - 60 and now - sn["at"] >= 120 and seen_verify != sn["seen"]:
+            try:
+                sn = {**_pbs_snaps(c, name), "at": now, "seen": seen_verify}
+                st["snaps"][name] = sn
+            except PbsError as exc:
+                if exc.why in ("down", "cert", "auth") and not sn:
+                    raise
+        g = gcs.get(name) or {}
+        gc = {"at": g.get("last-run-endtime"), "state": g.get("last-run-state"), "next": g.get("next-run"),
+              "schedule": g.get("schedule"), "removed": g.get("removed-bytes")} if g else None
+        s = {"name": name, "total": total, "used": used, "full": full if isinstance(full, int) else None, "gc": gc,
+             "verify": {k: sn[k] for k in ("ok", "bad", "none", "badList")} if sn else None,
+             "verifyJob": None if vjobs is None else name in vjobs}
+        stores.append(s)
+        pct = used / total * 100 if total else 0
+        if pct >= 90 or (name in old and pct >= 87):         # a little slack, so it doesn't come and go around 90 %
+            old.add(name)
+            issues.append(f"{name} is almost full")
+        else:
+            old.discard(name)
+        if sn and sn["bad"]:
+            issues.append(f"{sn['bad']} damaged backup{'s' if sn['bad'] != 1 else ''} in {name}")
+        if gc and _pbs_state_bad(gc["state"]) and not any(f["type"] == "garbage_collection" and f"({name})" in f["text"] for f in fails):
+            issues.append(f"Cleanup failed ({name})")
+    issues += [f["text"] for f in fails]
+    return {"ok": True, "kind": "pbs", "version": ver or "", "stores": stores[:12], "fails": fails, "issues": issues[:15]}
+
+
+def _pbs_targets():
+    return {pbs_key(it): it for g in load_services().get("groups", []) for it in g.get("items", [])
+            if it.get("type") == "pbs" and it.get("host")}
+
+
+def _pbs_one(key, sec):
+    host, port = key.rsplit(":", 1)
+    try:
+        if not sec.get("secret"):
+            raise PbsError("setup", "Open the card in Edit and paste a token")
+        r = pbs_read({**sec, "host": host, "port": int(port)}, _pbs["st"].setdefault(key, {}))
+    except PbsError as exc:
+        r = {"ok": False, "kind": "pbs", "why": exc.why, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - an unexpected answer must never stop the other cards
+        print(f"PBS {key}: {exc!r}", file=sys.stderr, flush=True)
+        r = {"ok": False, "kind": "pbs", "why": "api", "error": "The backup server gave an answer the dashboard does not understand"}
+    r["at"] = int(time.time())
+    return key, r
+
+
+def pbs_poll():
+    targets, secs = _pbs_targets(), pbs_secrets()
+    res = {}
+    if targets:
+        with ThreadPoolExecutor(max_workers=min(4, len(targets))) as pool:
+            res = dict(pool.map(lambda k: _pbs_one(k, secs.get(k) or {}), targets))
+    for k in list(_pbs["st"]):
+        if k not in targets:
+            _pbs["st"].pop(k, None)
+    _pbs["last"] = res
+    with _status_lock:
+        _status_cache["data"] = None                  # the page sees the new reading at its next look
+
+
+def _pbs_loop():
+    while True:
+        _pbs_wake.clear()
+        try:
+            pbs_poll()
+        except Exception as exc:  # noqa: BLE001
+            print(f"PBS poll failed: {exc!r}", file=sys.stderr, flush=True)
+        _pbs_wake.wait(PBS_EVERY)
 
 
 def _ups_loop():
@@ -921,13 +1180,13 @@ def status():
             return _status_cache["data"]
         targets = sorted({(it["host"], int(it["port"]))
                           for g in load_services().get("groups", []) for it in g.get("items", [])
-                          if it.get("host") and it.get("port") and it.get("type") not in ("ups", "synology", "pihole")})
+                          if it.get("host") and it.get("port") and it.get("type") not in ("ups", "synology", "pihole", "pbs")})
         results = {}
         if targets:
             with ThreadPoolExecutor(max_workers=min(32, len(targets))) as pool:
                 results = dict(pool.map(tcp_check, targets))
         with _ups_lock:
-            ups = dict(_ups["data"])
+            ups = {**_ups["data"], **_pbs["last"]}
         data = {"checkedAt": int(time.time() * 1000), "results": results, "ups": ups}
         _status_cache.update(at=time.time(), data=data)
     try:
@@ -2324,7 +2583,7 @@ HM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 TZ_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_+\-/]{0,60}$")
 ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]{1,260}$")
 MUTE_SVC_RE = re.compile(r"[A-Za-z0-9.\-]{1,253}:\d{1,5}")
-_nt = {"queue": [], "svc": {}, "ups": {}, "guests": {}, "host": {}, "syno": {}, "synona": {},
+_nt = {"queue": [], "svc": {}, "ups": {}, "guests": {}, "host": {}, "syno": {}, "synona": {}, "pbs": {}, "pbsna": {},
        "error": None, "sentAt": 0, "lastTitle": ""}
 _nt_lock = threading.Lock()
 
@@ -2344,7 +2603,7 @@ def _mute_clean(m):
     m = m if isinstance(m, dict) else {}
     lst = lambda k, rx: sorted({str(x) for x in (m.get(k) or []) if isinstance(x, (str, int)) and rx.fullmatch(str(x))})[:500]
     return {"svc": lst("svc", MUTE_SVC_RE), "guests": lst("guests", re.compile(r"\d{1,9}")),
-            "ups": lst("ups", MUTE_SVC_RE), "syno": lst("syno", MUTE_SVC_RE), "host": bool(m.get("host"))}
+            "ups": lst("ups", MUTE_SVC_RE), "syno": lst("syno", MUTE_SVC_RE), "pbs": lst("pbs", MUTE_SVC_RE), "host": bool(m.get("host"))}
 
 
 def new_topic():
@@ -2475,7 +2734,7 @@ def _check_services(now):
     names = {}
     for g in load_services().get("groups", []):
         for it in g.get("items", []):
-            if it.get("host") and it.get("port") and it.get("type") not in ("ups", "synology", "pihole"):
+            if it.get("host") and it.get("port") and it.get("type") not in ("ups", "synology", "pihole", "pbs"):
                 names.setdefault(f'{it["host"]}:{int(it["port"])}', []).append(it.get("name") or it["host"])
     res = status().get("results", {})
     muted = set(ntfy_cfg()["mute"]["svc"])
@@ -2588,6 +2847,40 @@ def _check_synology(now):
             notify("services", f"✅ {name} is healthy again", "No more disk or pool problems.", 3, ["white_check_mark"])
         s["issues"] = issues
     for store in ("syno", "synona"):
+        for key in list(_nt[store]):
+            if key not in live:
+                del _nt[store][key]
+
+
+def _check_pbs(now):
+    """A backup server card: not answering for 2 min, damaged backups, almost full, failed jobs."""
+    muted = set(ntfy_cfg()["mute"]["pbs"])
+    data, live = dict(_pbs["last"]), set()
+    for key, it in _pbs_targets().items():
+        if key in muted:
+            _nt["pbsna"].pop(key, None); _nt["pbs"].pop(key, None)
+            continue
+        live.add(key)
+        name = it.get("name") or "Proxmox Backup Server"
+        r = data.get(key)
+        if r is None or r.get("why") == "setup":
+            continue
+        what = _watch(_nt["pbsna"], key, r.get("why") == "down", now, name)
+        if what == "down":
+            notify("services", f"🔴 {name} is not answering", f"No answer for {_mins(DOWN_AFTER)}. New backups can't be saved while it is off.", 4, ["red_circle"])
+        elif what == "up":
+            notify("services", f"✅ {name} answers again", f"It was gone for {_mins(_nt['pbsna'][key].get('back_after', 0))}.", 3, ["white_check_mark"])
+        if r.get("why") in ("down", "api"):
+            continue                                 # no news about the backups themselves
+        issues = r["issues"] if r.get("ok") else ["The dashboard can't read it: " + ("certificate changed" if r.get("why") == "cert" else "the token is not accepted")]
+        s = _nt["pbs"].setdefault(key, {"issues": []})
+        if [x for x in issues if x not in s["issues"]]:
+            hot = any("damaged" in x or "almost full" in x for x in issues)
+            notify("services", f"⚠️ {name} needs attention", "\n".join(issues), 5 if hot else 4, ["warning"])
+        elif s["issues"] and not issues:
+            notify("services", f"✅ {name} is healthy again", "No more problems with the backups.", 3, ["white_check_mark"])
+        s["issues"] = issues
+    for store in ("pbs", "pbsna"):
         for key in list(_nt[store]):
             if key not in live:
                 del _nt[store][key]
@@ -2707,17 +3000,20 @@ def _nt_snapshot():
             "host": bool(_nt["host"].get("host", {}).get("sent")),
             "ups": {k: v["start"] for k, v in _nt["ups"].items() if v.get("bat")},
             "synona": sorted(k for k, v in _nt["synona"].items() if v.get("sent")),
-            "syno": {k: v["issues"] for k, v in _nt["syno"].items() if v.get("issues")}}
+            "syno": {k: v["issues"] for k, v in _nt["syno"].items() if v.get("issues")},
+            "pbsna": sorted(k for k, v in _nt["pbsna"].items() if v.get("sent")),
+            "pbs": {k: v["issues"] for k, v in _nt["pbs"].items() if v.get("issues")}}
 
 
 def _nt_restore():
     st = read_json(NOTIFY_STATE, {})
     d = st.get("down") if isinstance(st, dict) and isinstance(st.get("down"), dict) else {}
     now = time.time()
-    for k, issues in (d.get("syno") or {}).items() if isinstance(d.get("syno"), dict) else []:
-        if isinstance(issues, list):
-            _nt["syno"][str(k)] = {"issues": [str(x) for x in issues][:50]}
-    for store, keys in (("svc", d.get("svc")), ("guests", d.get("guests")), ("synona", d.get("synona"))):
+    for store in ("syno", "pbs"):
+        for k, issues in (d.get(store) or {}).items() if isinstance(d.get(store), dict) else []:
+            if isinstance(issues, list):
+                _nt[store][str(k)] = {"issues": [str(x) for x in issues][:50]}
+    for store, keys in (("svc", d.get("svc")), ("guests", d.get("guests")), ("synona", d.get("synona")), ("pbsna", d.get("pbsna"))):
         for k in keys if isinstance(keys, list) else []:
             _nt[store][str(k)] = {"since": now - DOWN_AFTER, "sent": True, "label": str(k)}
     if d.get("host"):
@@ -2743,7 +3039,7 @@ def _notify_loop():
             n = ntfy_cfg()
             if n["on"] and n["topic"]:
                 now = time.time()
-                for part in (_check_services, _check_ups, _check_synology, _check_proxmox):
+                for part in (_check_services, _check_ups, _check_synology, _check_pbs, _check_proxmox):
                     try:
                         part(now)
                     except Exception as exc:         # noqa: BLE001 - one broken part must not stop the rest
@@ -2760,7 +3056,7 @@ def _notify_loop():
             else:
                 with _nt_lock:
                     _nt["queue"].clear()
-                for k in ("svc", "ups", "guests", "host", "syno", "synona"):
+                for k in ("svc", "ups", "guests", "host", "syno", "synona", "pbs", "pbsna"):
                     _nt[k].clear()
         except Exception as exc:                     # noqa: BLE001 - never let the loop die
             print(f"notify loop: {exc}", file=sys.stderr, flush=True)
@@ -4254,7 +4550,7 @@ class Handler(SimpleHTTPRequestHandler):
             old = {f'{it.get("host")}:{it.get("port") or 161}': it.get("community")
                    for g in load_services().get("groups", []) for it in g.get("items", []) if it.get("type") in ("ups", "synology")}
             body = self._body()
-            new_pw = {}
+            new_pw, new_pbs = {}, {}
             for g in (body.get("groups") or []) if isinstance(body, dict) else []:
                 for it in (g.get("items") or []) if isinstance(g, dict) else []:
                     if isinstance(it, dict) and (is_pihole(it) or "appPw" in it):
@@ -4263,8 +4559,21 @@ class Handler(SimpleHTTPRequestHandler):
                             if len(pw) > 200 or not re.fullmatch(r"[\x21-\x7e]+", pw):
                                 raise ValueError("The Pi-hole app password looks wrong (no spaces, max 200 characters)")
                             new_pw[f'{it.get("host")}:{it.get("port") or 80}'] = pw
+                    if isinstance(it, dict) and it.get("type") == "pbs":
+                        sec, tok, fp = (str(it.pop(k, None) or "").strip() for k in ("pbsSecret", "pbsToken", "pbsFp"))
+                        if fp and not FP_RE.fullmatch(fp):
+                            raise ValueError("The certificate fingerprint looks wrong. Press Test connection again")
+                        if sec:
+                            if not PBS_SECRET_RE.fullmatch(sec) or not PBS_TOKEN_RE.fullmatch(tok):
+                                raise ValueError("The token name or the secret looks wrong")
+                            if not fp:
+                                raise ValueError("Press Test connection first")
+                            new_pbs[pbs_key(it)] = {"token": tok, "secret": sec, "fp": fp}
+                        elif fp:
+                            new_pbs[pbs_key(it)] = {"fp": fp}                # same token, new certificate approved by the owner
             data = validate_services(body, old)
             save_services(data)
+            keep_pbs = set(_pbs_targets())
             keep = {pihole_key(it) for g in data["groups"] for it in g["items"] if is_pihole(it)}
             with _file_lock:
                 cfg = load_config()
@@ -4273,6 +4582,14 @@ class Handler(SimpleHTTPRequestHandler):
                 if pws != (cfg.get("pihole_pw") or {}):
                     cfg["pihole_pw"] = pws
                     write_json(CONFIG, cfg, 0o600)
+                was = pbs_secrets(cfg)
+                pbs = {k: {**was.get(k, {}), **new_pbs.get(k, {})} for k in keep_pbs if k in was or "secret" in new_pbs.get(k, {})}
+                if pbs != was:
+                    cfg["pbs"] = pbs
+                    write_json(CONFIG, cfg, 0o600)
+            for k in new_pbs:
+                _pbs["st"].pop(k, None)
+            _pbs_wake.set()
             for k in new_pw:
                 _pih["sid"].pop(k, None); _pih["at"].pop(k, None)
             def _refresh():
@@ -4416,6 +4733,31 @@ class Handler(SimpleHTTPRequestHandler):
                     return self._json({"error": f"No answer from {host}: {exc}"}, 502)
                 except LookupError as exc:
                     return self._json({"error": f"{host} answered with an SNMP error ({exc})"}, 502)
+            if path == "/api/pbs/test":
+                host, tok = str(body.get("host") or "").strip(), str(body.get("token") or "").strip()
+                sec, fp = str(body.get("secret") or "").strip(), str(body.get("fp") or "").strip()
+                port = body.get("port") or 8007
+                if not HOST_RE.match(host):
+                    return self._json({"error": "Enter the IP address of the backup server"}, 400)
+                if not isinstance(port, int) or not 1 <= port <= 65535:
+                    return self._json({"error": "The port must be between 1 and 65535"}, 400)
+                if not PBS_TOKEN_RE.fullmatch(tok):
+                    return self._json({"error": "The token name must look like root@pam!dashboard"}, 400)
+                saved = pbs_secrets().get(f"{host}:{port}") or {}
+                if not sec:                                    # the saved secret only ever goes to the address and token it belongs to
+                    if not saved.get("secret") or saved.get("token") != tok:
+                        return self._json({"error": "Paste the secret too"}, 400)
+                    sec, fp = saved["secret"], fp or saved.get("fp") or ""
+                elif not PBS_SECRET_RE.fullmatch(sec):
+                    return self._json({"error": "That is not the whole secret. It has 36 characters, like 1a2b3c4d-…"}, 400)
+                if fp and not FP_RE.fullmatch(fp):
+                    return self._json({"error": "The certificate fingerprint looks wrong"}, 400)
+                try:
+                    return self._json({"ok": True, **pbs_test(host, port, tok, sec, fp or None)})
+                except PbsError as exc:
+                    if exc.why == "cert":
+                        return self._json({"error": "The certificate has changed since the card was set up", "cert": exc.fp}, 409)
+                    return self._json({"error": str(exc)}, 502)
             if path == "/api/guests/recheck":
                 recheck_versions(wait=True)
                 return self._json({"ok": True})
@@ -4583,6 +4925,7 @@ def main():
     threading.Thread(target=_recheck_loop, daemon=True).start()
     threading.Thread(target=_check_loop, daemon=True).start()
     threading.Thread(target=_ups_loop, daemon=True).start()
+    threading.Thread(target=_pbs_loop, daemon=True).start()
     threading.Thread(target=_notify_loop, daemon=True).start()
     threading.Thread(target=_uptime_loop, daemon=True).start()
     server.daemon_threads = True
