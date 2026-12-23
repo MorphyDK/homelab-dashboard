@@ -2991,7 +2991,23 @@ def ntfy_cfg(cfg=None):
     return {"on": bool(n.get("on")), "server": n.get("server") or NTFY_DEFAULT, "topic": n.get("topic") or "",
             "events": {k: bool(ev.get(k, True)) for k in NOTIFY_EVENTS},
             "quiet": bool(n.get("quiet")), "qFrom": n.get("qFrom") or "22:00", "qTo": n.get("qTo") or "07:00",
-            "tz": n.get("tz") or "", "click": n.get("click") or "", "mute": _mute_clean(n.get("mute"))}
+            "tz": n.get("tz") or "", "click": n.get("click") or "", "mute": _mute_clean(n.get("mute")),
+            "pause": _pause_clean(n.get("pause"))}
+
+
+PAUSE_MAX = 2 * 1440       # minutes: a pause always ends by itself
+PAUSE_LET = ("ups", "security")                      # a power cut and wrong login codes always come through
+
+
+def _pause_clean(p):
+    """{"from": .., "until": ..} while messages are paused, and until what is still down has been told; else None."""
+    if not isinstance(p, dict) or not all(isinstance(p.get(k), int) for k in ("from", "until")):
+        return None
+    return {"from": p["from"], "until": min(p["until"], p["from"] + PAUSE_MAX * 60)}
+
+
+def paused(n, now=None):
+    return bool(n.get("pause")) and (now or time.time()) < n["pause"]["until"]
 
 
 def _mute_clean(m):
@@ -3202,6 +3218,8 @@ def notify(kind, title, body, prio=3, tags=(), urgent=False):
     n = ntfy_cfg()
     if not (n["on"] and n["topic"] and (kind == "security" or n["events"].get(kind))):
         return
+    if paused(n) and kind not in PAUSE_LET:
+        return                                       # still in the history; what is down afterwards is told then
     with _nt_lock:
         _nt["queue"].append({"title": title, "body": body, "prio": prio, "tags": list(tags),
                              "urgent": urgent, "at": time.time()})
@@ -3388,6 +3406,8 @@ def _check_synology(now):
             tell("services", f"⚠️ {name} needs attention", "\n".join(issues), 5, ["warning"], urgent=True, push=push)
         elif s["issues"] and not issues:
             tell("services", f"✅ {name} is healthy again", "No more disk or pool problems.", 3, ["white_check_mark"], push=push)
+        if [x for x in issues if x not in s["issues"]]:
+            s["at"] = now
         s["issues"] = issues
     for store in ("syno", "synona"):
         for key in list(_nt[store]):
@@ -3422,6 +3442,8 @@ def _check_pbs(now):
             tell("services", f"⚠️ {name} needs attention", "\n".join(issues), 5 if hot else 4, ["warning"], push=push)
         elif s["issues"] and not issues:
             tell("services", f"✅ {name} is healthy again", "No more problems with the backups.", 3, ["white_check_mark"], push=push)
+        if [x for x in issues if x not in s["issues"]]:
+            s["at"] = now
         s["issues"] = issues
     for store in ("pbs", "pbsna"):
         for key in list(_nt[store]):
@@ -3493,6 +3515,32 @@ def _check_proxmox(now):
             notify("proxmox", title(lst, *T), text(lst, 4), 3, ["arrow_forward"])
 
 
+def _pause_over(n, now):
+    """The pause has ended: tells once what went down in the meantime and is still down."""
+    since, mute = n["pause"]["from"], n["mute"]
+    left = []
+    for store, m in (("host", None), ("guests", "guests"), ("synona", "syno"), ("pbsna", "pbs"), ("svc", "svc")):
+        for key, s in _nt[store].items():
+            quiet = mute["host"] if m is None else key in mute[m]
+            if s.get("sent") and not quiet and n["events"].get("proxmox" if store in ("host", "guests") else "services") \
+                    and (s.get("first") or s.get("since") or now) >= since - DOWN_AFTER:
+                left.append(s["label"])
+    for store, m in (("syno", "syno"), ("pbs", "pbs")):
+        targets = _ups_targets() if store == "syno" else _pbs_targets()
+        for key, s in _nt[store].items():
+            if s.get("issues") and s.get("at", now) >= since and key not in mute[m] and n["events"].get("services"):
+                left.append(f'{(targets.get(key) or {}).get("name") or key}: {", ".join(s["issues"][:3])}')
+    with _file_lock:
+        cfg = load_config()
+        if isinstance(cfg.get("ntfy"), dict) and _pause_clean(cfg["ntfy"].get("pause")) == n["pause"]:
+            cfg["ntfy"].pop("pause", None)
+            write_json(CONFIG, cfg, 0o600)
+    n["pause"] = None
+    if left:
+        notify("services" if n["events"].get("services") else "proxmox", "⏸ The pause is over, but something is still wrong",
+               _names(left, 8), 4)
+
+
 def _check_updates(n, now):
     st = read_json(NOTIFY_STATE, {})
     st = st if isinstance(st, dict) else {}
@@ -3503,7 +3551,7 @@ def _check_updates(n, now):
     if st.get("version") != cur:
         st["version"] = cur; changed = True
     mins, _, day = _now_local(n, now)
-    if n["on"] and n["topic"] and mins >= SUMMARY_AT and st.get("day") != day:
+    if n["on"] and n["topic"] and not paused(n, now) and mins >= SUMMARY_AT and st.get("day") != day:
         st["day"] = day; changed = True
         lines, sig = [], []
         cfg = load_config()
@@ -3595,6 +3643,8 @@ def _notify_loop():
             n = ntfy_cfg()
             on = n["on"] and n["topic"]
             now = time.time()
+            if n["pause"] and not paused(n, now):
+                _pause_over(n, now)
             # always looked at, for the history. The causes (host, machines, NAS) before what they explain
             for part in (_check_ups, _check_proxmox, _check_synology, _check_pbs, _check_services):
                 try:
@@ -3619,11 +3669,16 @@ def _notify_loop():
         time.sleep(NOTIFY_EVERY)
 
 
+def notify_paused_until():
+    n = ntfy_cfg()
+    return n["pause"]["until"] if n["on"] and paused(n) else None
+
+
 def notify_view():
     n = ntfy_cfg()
     with _nt_lock:
         return {**n, "waiting": len(_nt["queue"]), "error": _nt["error"], "sentAt": _nt["sentAt"],
-                "lastTitle": _nt["lastTitle"], "quietNow": is_quiet(n)}
+                "lastTitle": _nt["lastTitle"], "quietNow": is_quiet(n), "pausedUntil": n["pause"]["until"] if paused(n) else None}
 
 
 def notify_save(body):
@@ -3658,6 +3713,15 @@ def notify_save(body):
                 n[k] = str(body[k])
         if isinstance(body.get("mute"), dict):
             n["mute"] = _mute_clean(body["mute"])
+        if "pause" in body:                          # minutes; 0 = messages on again now
+            m, now = body["pause"], int(time.time())
+            if isinstance(m, bool) or not isinstance(m, int) or not 0 <= m <= PAUSE_MAX:
+                raise ValueError("A pause can be up to 48 hours")
+            p = n["pause"]
+            if m:
+                n["pause"] = {"from": p["from"] if p else now, "until": now + m * 60}
+            elif p:
+                n["pause"] = {"from": p["from"], "until": min(p["until"], now)}   # the loop tells what is still down
         if "tz" in body and TZ_RE.match(str(body["tz"] or "")):
             n["tz"] = str(body["tz"])
         if "click" in body and ORIGIN_RE.match(str(body["click"] or "")):
@@ -5270,7 +5334,7 @@ class Handler(SimpleHTTPRequestHandler):
                                    "httpPort": int(load_config().get("port") or 80),
                                    "error": TLS["error"], "secure": self._is_tls(), **tls_info()})
             if path == "/api/status":
-                return self._json({**status(), "hist": hist_top()} if self._authed() else status())
+                return self._json({**status(), "hist": hist_top(), "pausedUntil": notify_paused_until()} if self._authed() else status())
             if path == "/api/services":
                 data = _public_services(load_services(), self._authed())
                 return self._json(_pihole_flags(data) if self._authed() else data)

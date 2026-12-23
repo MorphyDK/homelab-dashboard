@@ -558,6 +558,8 @@ The topic is a long random name and works like a password: anyone who knows it c
 
 **🕘 History** at the top of the page (when you are logged in) lists what went down, came back or was updated during the last 30 days. It works without ntfy, and it also shows cards you have set to ✕. A dot means something new. Anything gone for less than 2 minutes is left out.
 
+**⏸ Pause messages** in the Notifications window: 1 hour, 4 hours or until tomorrow at 08:00, while you work on something. Messages come back by themselves, and you are told if anything is still down. A power cut, a low UPS battery and wrong login codes always come through.
+
 <br>
 
 ## 🔄 Keeping it up to date

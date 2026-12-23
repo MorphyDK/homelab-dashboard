@@ -684,8 +684,13 @@
   .hrow.fresh b::after{content:"new";margin-left:8px;font:600 11px var(--sans);color:var(--acc-t)}
   .hnone{padding:26px 0;text-align:center;color:var(--muted)}
   /* notifications: which cards */
+  #btnNotify .slash{display:none} #btnNotify.paused .slash{display:block}
   #btnNotify.pulse{animation:npill 1.6s ease-in-out 5}
   .wok{color:var(--up);font-weight:700} .wno{color:var(--down);font-weight:700}
+  .pauserow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 14px;margin-bottom:14px;border:1px solid var(--line);border-radius:12px;font-size:14px}
+  .pauserow > span{flex:1 1 190px} .pauserow small{display:block;margin-top:2px;font-size:12.5px;color:var(--muted)}
+  @media (max-width:640px){.pauserow > span{flex-basis:100%} .pauserow .btn{padding:0 11px}}
+  .pauserow.on,#btnNotify.paused{border-color:rgba(251,191,36,.55);background:rgba(251,191,36,.1)} #btnNotify.paused{color:var(--warn-t)}
   .whotools{display:flex;gap:8px;align-items:center;margin-bottom:10px} .whocount{margin-left:auto;font-size:13px;color:var(--muted)}
   .wholist{max-height:min(58vh,560px);overflow:auto;margin:0 -6px;padding:0 6px}
   .whog{font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin:14px 0 8px}
@@ -883,7 +888,7 @@
     </div>
     <div class="actions-top">
       <button class="btn hide" id="btnNotify" title="Choose which cards send notifications to your phone">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="lbl">Notifications</span></button>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path class="slash" d="M3 3l18 18"/></svg><span class="lbl" id="ntLbl">Notifications</span></button>
       <button class="btn" id="btnUpdate" title="Update the Linux machines on Proxmox">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg><span class="lbl">Update</span><span class="ucount" id="updCount"></span></button>
       <button class="btn hide" id="btnHist" title="What has happened the last 30 days">
@@ -1099,6 +1104,7 @@
 <dialog id="dlgWho" style="width:min(760px,calc(100vw - 32px))"><div class="dlg">
   <h3>🔔 Notifications</h3>
   <p class="lead">Tap a card to choose if it may send messages to your phone. <span class="wok">✓</span> sends, <span class="wno">✕</span> stays quiet.</p>
+  <div class="pauserow" id="pauseRow"></div>
   <div class="whotools"><button type="button" class="btn sm" id="whoAll">All on</button><button type="button" class="btn sm" id="whoNone">All off</button><span class="whocount" id="whoCount"></span></div>
   <div class="wholist" id="whoList"></div>
   <div class="formerr" id="whoErr"></div>
@@ -1480,7 +1486,7 @@ $("#btnHist").onclick = async () => {
 };
 async function ntRefresh(){
   if (!S.me.auth || IS_FILE){ ntButton(false); return; }
-  try { const n = await api("api/notify"); S.nt = n; ntButton(n.on); } catch {}
+  try { const n = await api("api/notify"); S.nt = n; ntButton(n.on); pauseButton(n.pausedUntil); } catch {}
 }
 function whoItems(){
   const out = [], seen = new Set();
@@ -1527,12 +1533,31 @@ function whoSetAll(off){
   }
   whoRender();
 }
+const hm = t => new Date(t * 1000).toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"});
+const pauseText = t => new Date(t * 1000).toDateString() === new Date().toDateString() ? hm(t) : new Date(t * 1000).toDateString() === new Date(Date.now() + 864e5).toDateString() ? `tomorrow ${hm(t)}` : fmtWhen(t);
+function pauseButton(until){
+  const b = $("#btnNotify"), on = !!until && until * 1000 > Date.now();
+  b.classList.toggle("paused", on); $("#ntLbl").textContent = on ? `Paused · ${hm(until)}` : "Notifications";
+  b.title = on ? `Messages are paused until ${pauseText(until)}` : "Choose which cards send notifications to your phone";
+}
+function pauseRow(){
+  const u = S.nt?.pausedUntil, el = $("#pauseRow"), on = !!u; el.classList.toggle("on", on); pauseButton(u);
+  const morning = () => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(8, 0, 0, 0); return Math.ceil((d - Date.now()) / 60000); };
+  el.innerHTML = on ? `<span><b>⏸ Paused until ${esc(pauseText(u))}</b><small>Then you are told if anything is still down.</small></span>`
+    : `<span><b>⏸ Pause messages</b><small>While you are working on something. A power cut still comes through.</small></span>`;
+  for (const [t, m] of on ? [["Turn on again", () => 0]] : [["1 hour", () => 60], ["4 hours", () => 240], ["Until tomorrow 08:00", morning]]){
+    const b = document.createElement("button"); b.type = "button"; b.className = "btn sm" + (on ? " primary" : ""); b.textContent = t; el.appendChild(b);
+    b.onclick = async () => { el.querySelectorAll("button").forEach(x => x.disabled = true);
+      try { S.nt = (await api("api/notify", {method:"POST", body:{pause:m()}})).notify; toast(S.nt.pausedUntil ? `Paused until ${pauseText(S.nt.pausedUntil)}` : "Messages are on again"); }
+      catch (x){ toast(x.message, {bad:true}); } pauseRow(); };
+  }
+}
 async function openWho(){
   $("#whoErr").classList.remove("show");
   try { S.nt = await api("api/notify"); } catch (err){ toast(err.message, {bad:true}); return; }
   const m = S.nt.mute || {};
   WHO = {svc:new Set(m.svc || []), guests:new Set(m.guests || []), ups:new Set(m.ups || []), syno:new Set(m.syno || []), pbs:new Set(m.pbs || []), host:!!m.host};
-  whoRender(); $("#dlgWho").showModal();
+  whoRender(); pauseRow(); $("#dlgWho").showModal();
 }
 $("#btnNotify").onclick = () => { $("#btnNotify").classList.remove("pulse"); openWho(); };
 $("#whoAll").onclick = () => whoSetAll(false);
@@ -2303,7 +2328,7 @@ function applySyn(record){
 
 /* ---------- status ---------- */
 async function poll(){
-  const tasks = [api("api/status").then(d => { S.results = d.results || {}; S.ups = d.ups || {}; histButton(d.hist); return true; })
+  const tasks = [api("api/status").then(d => { S.results = d.results || {}; S.ups = d.ups || {}; histButton(d.hist); pauseButton(d.pausedUntil); return true; })
     .catch(e => { if (e.status === 401) location.reload(); return false; })];
   if (!IS_FILE) tasks.push(api("api/proxmox").then(d => { S.px = d; renderPx(); }).catch(() => {}));
   const [ok] = await Promise.all(tasks);
