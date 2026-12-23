@@ -4693,7 +4693,11 @@ def _tls_loop():
                 TLS["error"] = f"Renewal failed: {exc}"
 
 
-class _QuietServer(ThreadingHTTPServer):
+class _Server(ThreadingHTTPServer):
+    request_queue_size = 128                  # a page opens many connections at once; the default of 5 makes some wait
+
+
+class _QuietServer(_Server):
     def handle_error(self, request, client_address):
         pass                                  # failed TLS handshakes (untrusted devices) are normal noise
 
@@ -5258,7 +5262,7 @@ class TLSHandler(Handler):
     timeout = 60
 
     def setup(self):
-        self.request.settimeout(15)
+        self.request.settimeout(60)            # browsers open spare connections early and use them later
         self.request.do_handshake()
         super().setup()
 
@@ -5363,7 +5367,7 @@ def main():
         return
 
     port = args.port or int(load_config().get("port") or os.environ.get("PORT", 8080))
-    server = ThreadingHTTPServer((args.bind, port), Handler)
+    server = _Server((args.bind, port), Handler)
     BIND["addr"] = args.bind
     _tls_boot()
     threading.Thread(target=_tls_loop, daemon=True).start()

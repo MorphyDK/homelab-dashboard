@@ -264,6 +264,7 @@
   .row2{display:grid;grid-template-columns:1fr 120px;gap:12px}
   .iconrow{display:flex;gap:12px;align-items:center}
   .iconrow input{flex:1}
+  .toasts[popover]{top:auto;left:auto;margin:0;padding:0;border:0;background:none;overflow:visible;color:var(--text)}
   .tfcode{font-family:var(--mono);font-size:20px!important;letter-spacing:.14em;text-align:center}
   .tfkeep{margin:0 0 16px;font-size:14px;text-align:left} .tfkeep small{display:block;color:var(--muted);font-size:12px;margin-top:2px} .tflink{background:none;border:0;padding:0;margin:0 0 14px;color:var(--accent);font:inherit;font-size:13.5px;cursor:pointer}
   .tfqr{display:block;width:210px;height:210px;margin:6px auto 12px;background:#fff;border-radius:12px;padding:12px;box-sizing:border-box}
@@ -1157,7 +1158,13 @@ const S = { cfg:null, editing:false, undo:[], me:{auth:false,hasPassword:false,a
 async function api(path, opts = {}){
   const headers = {"X-Requested-With":"dashboard"};
   if (opts.body !== undefined){ headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(opts.body); }
-  const r = await fetch(path, {cache:"no-store", ...opts, headers});
+  /* The browser may send on a connection the server has just closed; then nothing arrives. Browsers repeat a GET by
+     themselves but not the rest, so what is safe to send twice is sent again here. */
+  let r; const {again, ...o} = opts, safe = again || !o.method || o.method === "PUT";
+  for (let n = 0; ; n++){
+    try { r = await fetch(path, {cache:"no-store", ...o, headers}); break; }
+    catch (x){ if (!safe || n >= 3) throw new Error("No contact with the dashboard. Try again"); await new Promise(f => setTimeout(f, 150 * (n + 1))); }
+  }
   let d = null; try { d = await r.json(); } catch {}
   if (!r.ok){ const e = new Error(d?.error || `Server error (${r.status})`); e.status = r.status; e.data = d; throw e; }
   return d;
@@ -1244,13 +1251,15 @@ function tfCodes(codes, fresh){
 }
 function tfManage(t){
   tfShow(`<p class="lead"><b>On</b> since ${new Date(t.since * 1000).toLocaleDateString("en-GB", {day:"numeric", month:"long", year:"numeric"})}. You have <b>${t.left}</b> of 10 backup codes left${t.left <= 2 ? ". Make new ones soon" : ""}.</p>
-    <div class="tlsrow" style="flex-wrap:wrap;gap:8px"><button type="button" class="btn sm" id="tfNew">New backup codes…</button><button type="button" class="btn sm" id="tfAll">Log out other devices</button><button type="button" class="btn sm danger" id="tfOffB">Turn off…</button></div>`,
+    <div class="tlsrow" style="flex-wrap:wrap;gap:8px"><button type="button" class="btn sm" id="tfNew">New backup codes…</button><button type="button" class="btn sm" id="tfAll">Log out other devices…</button><button type="button" class="btn sm danger" id="tfOffB">Turn off…</button></div>`,
     [["Close", true, tfClose]]);
   $("#tfNew").onclick = () => tfShow(`<p class="lead">You get 10 new codes, and the old ones stop working.</p>${tfProof}`, [["Back", false, () => tfManage(t)], ["Make new codes", true, "submit"]],
     async () => tfCodes((await tfPost({action:"codes", password:$("#tfPw").value, code:$("#tfC").value})).codes, false));
   $("#tfOffB").onclick = () => tfShow(`<p class="lead">After this, the password alone is enough to log in. Changing phone? Turn it off here and set it up again with the new one.</p>${tfProof}`, [["Back", false, () => tfManage(t)], ["Turn off", true, "submit"]],
     async () => { await tfPost({action:"disable", password:$("#tfPw").value, code:$("#tfC").value}); tfClose(); toast("Two-factor login is off"); });
-  $("#tfAll").onclick = async () => { try { await tfPost({action:"logoutall"}); toast("All other devices are logged out and must use a code again"); } catch (x){ tfErr(x.message); } };
+  $("#tfAll").onclick = () => tfShow(`<p class="lead">Every other phone, tablet and browser is logged out right away and needs both the password and a code again. This one stays logged in.</p>`,
+    [["Back", false, () => tfManage(t)], ["Log them out", true, "submit"]],
+    async () => { await tfPost({action:"logoutall"}); tfShow(`<p class="lead" style="color:var(--up)"><b>✓ Done.</b> All other devices are logged out and must use a code again.</p>`, [["Back", false, () => tfManage(t)], ["Close", true, tfClose]]); });
 }
 $("#sTfBtn").onclick = openTf;
 async function ntStateLine(){
@@ -2725,6 +2734,9 @@ function toast(msg, {bad = false, action = null, label = "", ms = 5000} = {}){
   t.innerHTML = `<span class="dot" style="background:var(--${bad ? "down" : "up"})"></span><span>${esc(msg)}</span>`;
   if (action){ const b = document.createElement("button"); b.textContent = label; b.onclick = () => { action(); t.remove(); }; t.appendChild(b); }
   const box = $("#toasts"); box.appendChild(t);
+  /* An open window covers everything else on the page. As a popover, opened last, the messages lie on top of it. */
+  if (!document.querySelector("dialog[open]")) box.removeAttribute("popover");
+  else if (box.showPopover) try { box.popover = "manual"; if (box.matches(":popover-open")) box.hidePopover(); box.showPopover(); } catch {}
   while (box.children.length > 4) box.firstChild.remove();
   setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 400); }, ms);
 }
@@ -2773,7 +2785,12 @@ function needAuth(fn){
 $("#loginForm").onsubmit = e => { e.preventDefault(); LG.go(); };
 $("#btnAuth").onclick = async () => {
   if (!S.me.auth) return needAuth(() => {});
-  await api("api/logout", {method:"POST", body:{}}).catch(() => {});
+  const b = $("#btnAuth"); if (b.disabled) return;
+  b.disabled = true; $("#authLbl").textContent = "Logging out…";
+  let out = false;
+  try { await api("api/logout", {method:"POST", body:{}, again:true}); out = !(await api("api/me")).auth; } catch {}   /* only say it when it is true */
+  b.disabled = false;
+  if (!out){ $("#authLbl").textContent = "Log out"; return toast("You are still logged in: no contact with the dashboard. Try again", {bad:true, ms:8000}); }
   if (S.editing) setEditing(false);
   if (S.me.private) return location.reload();
   await loadMe(); toast("You are logged out");
