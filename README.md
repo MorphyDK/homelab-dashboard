@@ -507,7 +507,7 @@ The guide is also in the card's own window, so you can follow it there.
 3. In the dashboard: **Edit → + Add card → Type: Proxmox Backup Server**, or open the card you already have and change its type.
 4. Paste the token name and the secret and press **Test connection**. It tells you exactly what is missing, for example if you forgot step 2. Then **Save**.
 
-The card then lies right under the Proxmox host, in the same shape. In **Edit** it still shows in its group, so you can change or delete it.
+The backup server then joins the **Proxmox host card**: the host on top, the backup server below, in one frame. Click the top half for Proxmox and the lower half for the backup server. Without a backup server the host card looks as it always did. With more than four datastores you see the ones with a problem and the fullest first. In **Edit** the backup server shows in its group, so you can change or delete it.
 
 | On the card | Means |
 |---|---|

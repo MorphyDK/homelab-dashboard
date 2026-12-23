@@ -953,6 +953,7 @@ def pbs_read(c, st):
     tasks = part("tasks", PBS_TASKS_EVERY, lambda: [
         {k: t.get(k) for k in ("worker_type", "worker_id", "endtime", "status")}
         for t in pbs_get(c, f"/nodes/localhost/tasks?limit=2000&since={int(now) - 7 * 86400}", timeout=60) or []])
+    apt = part("apt", 3600, lambda: len(pbs_get(c, "/nodes/localhost/apt/update") or []))
     fails = pbs_failed_jobs(tasks)
     seen_verify = max((int(t["endtime"]) for t in tasks or [] if str(t.get("worker_type")).startswith("veri") and t.get("endtime")), default=0)
     done = [int(t["endtime"]) for t in tasks or [] if t.get("worker_type") == "backup" and t.get("endtime") and t.get("status") == "OK"]
@@ -995,7 +996,19 @@ def pbs_read(c, st):
             issues.append(f"Cleanup failed ({name})")
     issues += [f["text"] for f in fails]
     last = max([seen_backup] + [at for sn in st.get("snaps", {}).values() for g in sn["guests"].values() for at in g.values()])
-    return {"ok": True, "kind": "pbs", "version": ver or "", "stores": stores[:12], "fails": fails, "lastBackup": last or None, "issues": issues[:15]}
+    return {"ok": True, "kind": "pbs", "version": ver or "", "stores": stores[:12], "fails": fails, "lastBackup": last or None, "updates": apt, "issues": issues[:15]}
+
+
+def pbs_shown_stores(storages):
+    """Proxmox storages that are a datastore on a backup server card: {storage name: card}."""
+    out = {}
+    for key, st in list(_pbs["st"].items()):
+        r = _pbs["last"].get(key) or {}
+        names = {s["name"] for s in r.get("stores") or [] if not s.get("error")} if r.get("ok") else set()
+        for sto in storages or []:
+            if sto["datastore"] in names and ({key.rsplit(":", 1)[0], st.get("ip")} - {"", None}) & set(sto["hosts"]):
+                out[sto["name"]] = key
+    return out
 
 
 def pbs_last_backups(storages):
@@ -1510,6 +1523,11 @@ def proxmox():
         if bk and bk["runs"]:
             out["backups"] = {"at": bk["at"], "runs": bk["runs"], "since": bk["since"], "error": _bk.get("err")}
     on_pbs = pbs_last_backups(bk.get("pbs")) if "backups" in out else None
+    if "backups" in out and out.get("storage"):
+        shown = pbs_shown_stores(bk.get("pbs"))        # the same space is already on the backup server's card
+        for sto in out["storage"]:
+            if sto["name"] in shown:
+                sto["pbsCard"] = shown[sto["name"]]
     if on_pbs is not None:
         out["backups"]["all"] = True         # also knows backups older than the last runs in Proxmox's log
     av = uptime_view()
@@ -1540,6 +1558,9 @@ def proxmox():
             g["rebootNeeded"] = bool(ra) and not (g["status"] == "running" and 0 < (g.get("uptime") or 0) < time.time() - ra)
             if not g["ips"] and e:
                 g["ips"] = [e["ip"]]
+            for key, st in list(_pbs["st"].items()):       # the machine a backup server card runs on
+                if {key.rsplit(":", 1)[0], st.get("ip")} & set(g["ips"]):
+                    out.setdefault("pbsGuest", {})[key] = g["id"]
             if e and g["status"] == "running":
                 g["plex"] = plex_view(str(g["id"]), e)
     return out

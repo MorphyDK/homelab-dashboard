@@ -462,8 +462,17 @@
   .sy-vols .nst2{grid-template-columns:22px minmax(70px,auto) minmax(40px,1fr) 38px}
   .sy-vols .nst2 small{grid-column:2/4;margin-top:-6px;font-family:var(--mono);font-size:11px;color:var(--muted)}
   .sy-chips .ubadge{align-self:center}
-  .pbsw .nstore2.sy-vols{display:grid;margin-top:0;align-content:center} .pbsw .nstore2:has(>:only-child){grid-template-columns:1fr}
+  .card.pxhero{padding:0;display:block;overflow:hidden;cursor:default} .pxhero:hover{transform:none}
+  .pxhero>.card,html[data-theme] .pxhero>.card{background:none!important;border:0!important;border-radius:0;box-shadow:none!important;backdrop-filter:none;transform:none!important;animation:none;opacity:1}
+  .pxhero>.card.sel{outline:2px solid rgba(124,156,255,.6);outline-offset:-3px}
+  .pxhero>.card::before{display:none} .pxhero>a.card:hover{background:color-mix(in srgb,var(--text) 4%,transparent)!important}
+  .pxhero>.card:not(.hidden)~.card::after{content:"";position:absolute;left:22px;right:22px;top:0;bottom:auto;height:1px;z-index:auto;background:var(--line)}
+  .pxhero>.pbsw.crit,.pxhero>.pbsw.down,html[data-theme] .pxhero>.pbsw.crit,html[data-theme] .pxhero>.pbsw.down{box-shadow:inset 4px 0 0 var(--down)!important}
+  .pxhero:not(:has(>.card:not(.hidden))){display:none}
+  .pbsw .sy-vols>.hint{font-size:12px;color:var(--muted)}
+  .pbsw .nstore2.sy-vols{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px 22px;display:grid;margin-top:0;align-content:center} .pbsw .nstore2:has(>:only-child){grid-template-columns:1fr}
   .pbsw .nst2 small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;grid-column:2/-1;margin-top:-4px} .pbsw .nst2 b{max-width:180px}
+  @media (max-width:720px){ .pbsw .nstore2.sy-vols{grid-template-columns:minmax(0,1fr)} }
   .pbsw .sy-chips{margin-top:0} .pb-bad{color:var(--bad-t)} .pb-warn{color:var(--warn-t)} .pb-ok{color:var(--ok-t)}
   .pbsw.crit{border-color:rgba(248,113,113,.55)}
   .pbguide{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:0 0 16px}
@@ -1695,7 +1704,7 @@ function renderGroups(animate){
     }
     main.appendChild(sec);
   });
-  placePx(pxs); placePbs();
+  placePx(pxs); if (S.px) renderPx(); else placePbs();
   if (!pxs._fold){ pxs._fold = true; pxs.querySelector(".gtog").innerHTML = CHEV; wireFold(pxs, "px"); }
   else setFold(pxs, "px", !S.editing && foldGet().has("px"), false);
   pxs.querySelector(".gtog").hidden = !!S.editing;
@@ -1890,7 +1899,7 @@ function pbsCard(it, gi, ii, grid, sec, g){
   grid.appendChild(el);
   S.cards.push({el, it, key:null, pbs:pbsKey(it), sec, text:`${it.name} ${it.desc || ""} ${it.host} pbs proxmox backup server ${g.name}`.toLowerCase()});
 }
-/* With Proxmox connected the card lies right under the pve card, in the same shape. Edit still shows it in its group. */
+/* With Proxmox connected the backup server joins the pve card: host on top, backup below, one frame. Edit still shows it in its group. */
 function pbsWide(it, g){
   const el = document.createElement(it.url ? "a" : "div");
   el.className = "card node wide full pbsw";
@@ -1905,13 +1914,12 @@ function pbsWide(it, g){
 function placePbs(){
   const grid = $("#pxCards"), wide = S.cards.filter(c => c.wide).map(c => c.el);
   grid.querySelectorAll(".pbsw").forEach(el => { if (!wide.includes(el)) el.remove(); });
-  let after = S.pxCards.get("node")?.el || null;
-  if (after && after.parentNode !== grid) after = null;
-  for (const el of wide){
-    const spot = after ? after.nextElementSibling : grid.firstElementChild;
-    if (spot !== el) grid.insertBefore(el, spot);           /* only moved when needed, so hovering is never interrupted */
-    after = el;
-  }
+  const node = S.pxCards.get("node")?.el; let hero = grid.querySelector(".pxhero"), home = grid, parts = wide;
+  if (node && wide.length){                                /* one frame around the host and its backup server(s) */
+    if (!hero){ hero = document.createElement("div"); hero.className = "card node wide full pxhero"; grid.prepend(hero); }
+    home = hero; parts = [node, ...wide];
+  } else if (hero){ if (node) grid.insertBefore(node, hero); hero.remove(); }
+  parts.forEach((el, i) => { const spot = home.children[i + (home === grid && node ? 1 : 0)] || null; if (spot !== el) home.insertBefore(el, spot); });   /* only moved when needed */
 }
 function pbsFull(t){                      /* PBS's own estimate of when the datastore is full */
   const days = t ? (t - Date.now() / 1000) / 86400 : 0;
@@ -1966,9 +1974,13 @@ function applyPbs(record){
       const tip = h => new DOMParser().parseFromString(h || "<i></i>", "text/html").body.firstElementChild.title;
       const stat = (k, v, small, tipText, cls, pct) => `<div class="ns" title="${esc(tipText || "")}"><div class="nsr"><span>${k}</span><b class="${cls ? "pb-" + cls : ""}">${esc(v)}</b><small>${esc(small)}</small></div>${pct != null ? `<div class="stbar thin"><i style="--v:${pct.toFixed(1)}%"></i></div>` : ""}</div>`;
       const runs = gcs.map(x => x.gc.at).filter(Boolean), next = gcs.map(x => x.gc.next).filter(Boolean), gcCls = /pend sec/.test(gc) ? "bad" : /pend warn/.test(gc) ? "warn" : "";
+      const g = (S.px?.guests || []).find(x => x.id === S.px.pbsGuest?.[c.pbs]), known2 = g?.enrolled && g.pending && g.status === "running";
+      const upN = known2 ? g.pending.n : r.updates, upS = known2 ? g.pending.s : 0;
+      const upd = upN == null ? "" : upN ? chip("", `↑ ${upN} ${upN === 1 ? "update" : "updates"}`, g ? `Update it on the card ${g.name} below` : "Update it in the backup server: Administration → Updates") + (upS ? chip("sec", `${upS} security`, "") : "")
+        : chip("ok", "✓ up to date", "No updates waiting for the backup server");
       q(".desc").textContent = [r.version ? `PBS ${r.version}` : "", c.it.desc].filter(Boolean).join(" · ");
       const probs = r.issues.slice(0, 3).map(x => chip("sec", x, r.fails.filter(f => f.text === x).map(f => `${fmtWhen(f.at)}: ${f.msg}`)[0] || (/damaged/.test(x) ? vTip : x)));
-      q(".sy-chips").innerHTML = badge + probs.join("") + (r.issues.length > 3 ? chip("sec", `+${r.issues.length - 3} more`, r.issues.slice(3).join("\n")) : "");
+      q(".sy-chips").innerHTML = badge + upd + probs.join("") + (r.issues.length > 3 ? chip("sec", `+${r.issues.length - 3} more`, r.issues.slice(3).join("\n")) : "");
       q(".nstats").innerHTML =
         stat("Verified", !known ? "…" : all ? `${Math.floor(ok / all * 100)}%` : "–", !known ? "" : !all ? "no backups yet" : bad ? `${bad} damaged` : `${ok} of ${all}`, vTip + (job ? "" : noJob), bad ? "bad" : known && all && !job ? "warn" : "", known && all ? ok / all * 100 : 0)
         + stat("Newest", r.lastBackup ? when(r.lastBackup) : "–", "backup", r.lastBackup ? `Newest good backup: ${fmtWhen(r.lastBackup)}` : "No backups yet", "")
@@ -1977,12 +1989,16 @@ function applyPbs(record){
     } else q(".sy-chips").innerHTML = [badge,
       r.version ? chip("", `PBS ${r.version}`, "Proxmox Backup Server version") : "", ver, gc,
       ...jobs.slice(0, 3).map(f => chip("sec", f.text, `${fmtWhen(f.at)}: ${f.msg}`)), jobs.length > 3 ? chip("sec", `+${jobs.length - 3} more`, jobs.slice(3).map(f => f.text).join("\n")) : ""].join("");
-    q(".sy-vols").innerHTML = r.stores.map(x => {
+    /* the wide card shows at most four datastores: the ones with a problem first, then the fullest */
+    const pctOf = x => x.total ? x.used / x.total * 100 : 0, sick = x => x.error || x.verify?.bad || pctOf(x) >= 90 || r.issues.some(i => i.includes(`(${x.name})`));
+    const few = c.wide && r.stores.length > 4 ? [...r.stores].sort((a, b) => !!sick(b) - !!sick(a) || pctOf(b) - pctOf(a)).slice(0, 4) : r.stores, rest = r.stores.filter(x => !few.includes(x)), two = c.wide && r.stores.length > 1;
+    q(".sy-vols").innerHTML = few.map(x => {
       if (x.error) return `<div class="nst2 bad" title="${esc(x.error)}"><span class="ni2">${ICO.backup}</span><b>${esc(x.name)}</b><span></span><em>✗</em><small>can't be read</small></div>`;
       const pct = x.total ? x.used / x.total * 100 : 0, lv = pct >= 90 ? "bad" : stLevel(pct), free = Math.max(0, x.total - x.used), full = pbsFull(x.full);
       return `<div class="nst2 ${lv}" title="${esc(`${x.name} · ${fmtSize(x.used)} of ${fmtSize(x.total)} used · ${fmtSize(free)} free${full ? `\nAt this speed it is ${full} (the backup server's own estimate)` : ""}`)}">
         <span class="ni2">${ICO.backup}</span><b>${esc(x.name)}</b><div class="stbar thin"><i style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div><em>${Math.round(pct)}%</em>
-        <small>${fmtSize(free)} free of ${fmtSize(x.total)}${full ? ` · ${full}` : ""}</small></div>`; }).join("")
+        <small>${fmtSize(free)} free${two ? "" : ` of ${fmtSize(x.total)}`}${full ? ` · ${full}` : ""}</small></div>`; }).join("")
+      + (rest.length ? `<div class="hint" style="margin:0;grid-column:1/-1" title="${esc(rest.map(x => `${x.name} · ${Math.round(pctOf(x))}% used · ${fmtSize(Math.max(0, x.total - x.used))} free`).join("\n"))}">+${rest.length} more</div>` : "")
       || `<div class="hint" style="margin:0">No datastores yet.</div>`;
     if (record && S.pbsPrev[c.pbs] !== undefined && S.pbsPrev[c.pbs] !== lvl)
       toast(lvl === "bad" ? `${c.it.name}: ${r.issues[0]}` : `${c.it.name} is healthy again`, {bad:lvl === "bad", ms:9000});
@@ -2216,7 +2232,7 @@ function availLine(a){
   return `<span class="avail ${lv}" title="${esc(tip)}">${txt}</span> · ${a.days}d`;
 }
 
-function renderPx(){ drawPx(); placePbs(); }
+function renderPx(){ drawPx(); placePbs(); applyPbs(false); }
 function drawPx(){
   const px = S.px, sec = $("#pxSection"), grid = $("#pxCards");
   if (!px || !px.configured){
@@ -2255,7 +2271,8 @@ function drawPx(){
   node.el.dataset.text = `${n.name} proxmox node`;
   const nodeIco = node.el.querySelector(".top > .ico");
   // Compact pve card: name + chips | small stats | storage rows (disks as one chip)
-  const sts = px.storage || [], hasStore = sts.length > 0;
+  // a datastore that a backup server card shows is left out here, so the same space never stands there twice
+  const sts = (px.storage || []).filter(st => !(st.pbsCard && S.cards.some(c => c.wide && c.pbs === st.pbsCard))), hasStore = sts.length > 0;
   const stat = (k, v, sub, pct) => `<div class="ns"><div class="nsr"><span>${k}</span><b>${v}</b><small>${sub}</small></div>${pct != null ? `<div class="stbar thin ${pct > 85 ? "hot" : ""}"><i style="--v:${Math.min(100, pct).toFixed(1)}%"></i></div>` : ""}</div>`;
   node.el.innerHTML = `<div class="ncomp ${hasStore ? "has-store" : ""}">
     <div class="nhead">
