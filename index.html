@@ -260,6 +260,8 @@
   .field select option{background:var(--solid)}
   .field input:focus,.field select:focus{border-color:rgba(124,156,255,.7);box-shadow:0 0 0 3px rgba(124,156,255,.15)}
   .field .hint{font-size:12px;color:var(--dim);margin-top:5px}
+  .porthint{display:none;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px;padding:9px 12px;border:1px solid rgba(251,191,36,.45);border-radius:10px;background:rgba(251,191,36,.08);font-size:13px;line-height:1.45}
+  .porthint.show{display:flex} .porthint span{flex:1 1 200px}
   .field .hint a{color:var(--accent)}
   .row2{display:grid;grid-template-columns:1fr 120px;gap:12px}
   .iconrow{display:flex;gap:12px;align-items:center}
@@ -944,7 +946,7 @@
   <div class="field"><label for="fType">Type</label><select id="fType"><option value="svc">Service (checked over TCP)</option><option value="ups">UPS (network card, SNMP)</option><option value="synology">NAS (SNMP) · Synology, QNAP, TrueNAS …</option><option value="pbs">Proxmox Backup Server</option></select><div class="hint hide" id="typeHint" style="color:var(--warn-t)"></div></div>
   <div class="field"><label for="fName">Name *</label><input id="fName" maxlength="60" placeholder="e.g. Nextcloud"></div>
   <div class="field"><label for="fDesc">Description</label><input id="fDesc" maxlength="120" placeholder="e.g. CT 120 · file sync"></div>
-  <div class="field"><label for="fUrl" id="fUrlLbl">Address (opened on click)</label><input id="fUrl" placeholder="https://192.168.1.10:8443"><div class="hint">Leave empty if the card should not be clickable.</div></div>
+  <div class="field"><label for="fUrl" id="fUrlLbl">Address (opened on click)</label><input id="fUrl" placeholder="https://192.168.1.10:8443"><div class="hint">Leave empty if the card should not be clickable.</div><div class="porthint" id="portHint" role="status"></div></div>
   <div class="row2">
     <div class="field"><label for="fHost" id="fHostLbl">IP / hostname (checked)</label><input id="fHost" placeholder="192.168.1.10"></div>
     <div class="field"><label for="fPort">Port</label><input id="fPort" inputmode="numeric" placeholder="8443"></div>
@@ -3083,6 +3085,7 @@ function setItemType(){
   $("#fHostLbl").textContent = ups ? "IP of the UPS network card *" : syn ? "IP of the NAS *" : pbs ? "IP of the backup server *" : "IP / hostname (checked)";
   $("#fUrlLbl").textContent = ups ? "Web page of the UPS card (opened on click)" : syn ? "Web page of the NAS (opened on click)" : "Address (opened on click)";
   F("fPort").placeholder = snmp ? "161" : pbs ? "8007" : "8443";
+  portHint();
   F("fName").placeholder = ups ? "e.g. Eaton 5PX" : syn ? "e.g. Synology DS1821+ or QNAP TS-873A" : pbs ? "e.g. Proxmox Backup" : "e.g. Nextcloud";
 }
 F("fType").addEventListener("change", () => {
@@ -3188,6 +3191,23 @@ F("fUrl").addEventListener("input", () => {
     if (!touched.port) F("fPort").value = u.port || (u.protocol === "https:" ? 443 : 80);
   } catch {}
 });
+/* the address has no port, but the card checks another one than the browser would open: offer to add it */
+function portMissing(){
+  if (["ups", "synology", "pbs"].includes(F("fType").value)) return null;
+  const raw = F("fUrl").value.trim(), port = parseInt(F("fPort").value, 10);
+  let u; try { u = new URL(raw); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol) || u.port || /^https?:\/\/[^/?#]*:\d+/i.test(raw)) return null;      // a port that is written there is meant
+  if (!(port > 0 && port < 65536) || [80, 443, 22, 53, 445, 3389].includes(port)) return null;             // web default, or not a web page
+  if (u.hostname.toLowerCase() !== F("fHost").value.trim().toLowerCase()) return null;                     // e.g. a name behind a proxy
+  u.port = port;
+  return {now:u.protocol === "https:" ? 443 : 80, port, url:u.pathname === "/" && !u.search && !u.hash && !raw.endsWith("/") ? u.origin : u.href};
+}
+function portHint(){
+  const m = portMissing(), el = $("#portHint"); el.classList.toggle("show", !!m); if (!m){ el.textContent = ""; return; }
+  el.innerHTML = `<span>This opens port ${m.now}, but the card checks port <b>${m.port}</b>.</span><button type="button" class="btn sm">Add :${m.port}</button>`;
+  el.querySelector("button").onclick = () => { F("fUrl").value = m.url; portHint(); F("fUrl").focus(); };
+}
+["fUrl", "fHost", "fPort"].forEach(id => F(id).addEventListener("input", portHint));
 F("fHost").addEventListener("input", () => touched.host = !!F("fHost").value);
 F("fPort").addEventListener("input", () => touched.port = !!F("fPort").value);
 let iconT; F("fIcon").addEventListener("input", () => { clearTimeout(iconT); iconT = setTimeout(iconPreview, 300); });
